@@ -33,13 +33,18 @@ export function corresponde(pedido, promo) {
 }
 export const contem = (q, p) => { const { tudo } = chaves(p); return q.every(x => { for (const y of tudo) if (y.startsWith(x)) return true; return false; }); };
 
+// Variedades que não são "o normal": só servem se a pessoa as escrever.
+const VARIEDADES = new Set('codorniz humido infantil bebe crianca cao gato racao condensado evaporado po soja aveia coco amendoa avela corporal descafeinado soluvel achocolatado cevada pate molho tempero caldo aroma essencia biologico bio gluten lactose proteina barrar congelado fumado polpa vinagre recarga amaciador toalhita trufa picante'.split(' '));
+export const invulgar = (q, p) => { for (const x of chaves(p).tudo) if (VARIEDADES.has(x) && !q.includes(x)) return true; return false; };
+
 // Que categorias de um site devem ter este produto? Pontua os dois últimos troços do endereço.
 export function pontosCategoria(q, caminho) {
   const t = decodeURIComponent(caminho).replace(/\.html$/, '').split('/').filter(Boolean).slice(-2).map(palavras);
   const ult = t.at(-1) || [], pen = t.length > 1 ? t[0] : [];
   let s = 0;
   q.forEach((p, i) => { s += ult.includes(p) ? (i ? 2 : 3) : pen.includes(p) ? 1.5 : 0; });
-  if (!s || !(ult.includes(q[0]) || pen.includes(q[0]))) return 0;
+  if (!s) return 0;
+  if (!ult.includes(q[0]) && !pen.includes(q[0])) s -= .3; // "peito de frango" em "talho/frango"
   // Palavras a mais no troço que acertou afastam: "leite condensado e de coco" não é "leite".
   return s - 0.4 * (q.some(p => ult.includes(p)) ? ult : pen).filter(p => !q.includes(p)).length;
 }

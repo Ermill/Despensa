@@ -1,5 +1,5 @@
 // Compara a lista entre supermercados, com ou sem promoção.
-import { palavras, corresponde, pontosCategoria } from './procura.js';
+import { palavras, corresponde, pontosCategoria, invulgar } from './procura.js';
 import { tamanho, porUnidade } from './medidas.js';
 import { futura, emVigor } from './promos.js';
 import { todos } from './estado.js';
@@ -26,6 +26,8 @@ export function candidatos(item, produtos) {
   const pts = new Map(), nota = p => { if (!p.cat) return 1; if (!pts.has(p.cat)) pts.set(p.cat, pontosCategoria(q, p.cat)); return pts.get(p.cat); };
   // Se há produtos na categoria certa, os outros (leite corporal, por exemplo) ficam de fora.
   if (l.some(p => p.cat && nota(p) >= 1.5)) l = l.filter(p => !p.cat || nota(p) >= 1);
+  const normais = l.filter(p => !invulgar(q, p));
+  if (normais.length) l = normais;
   return { l, parecido };
 }
 
@@ -51,7 +53,9 @@ export function ofertas(item, porLoja) {
     };
     const fixo = fixos.find(p => p.loja === k);
     const l = cand[k].l.map(avaliar).sort((a, b) => (b.perto - a.perto) || (b.certo - a.certo) || a.custo - b.custo);
-    const melhor = fixo ? { ...avaliar(fixo), fixo: true } : l[0]?.perto || (l[0] && !l[0].p.tam) ? l[0] : null;
+    // Entre quase iguais (5%), prefere a embalagem que custa menos dinheiro na caixa.
+    const bom = l[0]?.perto ? l.filter(x => x.perto && x.certo === l[0].certo && x.custo <= l[0].custo * 1.05).sort((a, b) => a.p.preco - b.p.preco)[0] : null;
+    const melhor = fixo ? { ...avaliar(fixo), fixo: true } : bom || (l[0] && !l[0].p.tam ? l[0] : null);
     if (melhor || l.length) r[k] = { melhor: melhor && { ...melhor, parecido: cand[k].parecido && !fixo }, l };
   }
   return { alvo, lojas: r };

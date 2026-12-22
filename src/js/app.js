@@ -89,39 +89,43 @@ async function atualizarPrecos(manual) {
   const semRede = () => document.hidden || (!manual && local.soWifi && navigator.connection?.type === 'cellular');
   if (semRede()) return;
   const lojas = minhas().filter(k => LOJAS[k].paginas.length), nomes = () => todos('item').map(i => i.nome);
-  const dizerPasso = (k, t) => { aLer = `A ler ${LOJAS[k].nome}: ${t}`; const e = $('#progresso'); if (e) e.textContent = aLer; };
+  const dizerPasso = t => { aLer = t; const e = $('#progresso'); if (e) e.textContent = aLer; };
+  const ativasAgora = new Map(), passo = (k, t) => { t ? ativasAgora.set(k, t) : ativasAgora.delete(k); dizerPasso('A ler ' + [...ativasAgora].map(([k, t]) => `${LOJAS[k].nome} (${t})`).join(', ') + '…'); };
   aLer = 'A preparar…'; aProcurar = true;
   const falhou = new Set(); let leu = 0;
   try {
-    // 1. Promoções e folhetos da semana
-    for (const k of lojas) {
+    if (aba === 'promos') desenhar();
+    // As lojas são lidas ao mesmo tempo, mas em cada site só se abre uma página de cada vez.
+    await Promise.all(lojas.map(async k => {
+      // 1. As categorias do que está na lista
+      if (temCatalogo(k)) {
+        try { passo(k, 'categorias'); await atualizarIndice(k, http); } catch { falhou.add(LOJAS[k].nome); }
+        const cats = porLer(k, nomes(), 0);
+        for (const [i, c] of cats.entries()) {
+          if (semRede()) return passo(k);
+          passo(k, `lista ${i + 1}/${cats.length}`);
+          try { await lerCategoria(k, c, http); leu++; } catch { falhou.add(LOJAS[k].nome); }
+          await pausa(900);
+        }
+        if (cats.length) { await guardarCatalogo(k); await fotografar(); desenhar(); }
+      }
+      // 2. Promoções e folhetos da semana
       const m = leitura[k] || {};
-      if (manual ? Date.now() - (m.quando || 0) < 6e5 : Date.now() - (m.tentei || 0) < 432e5) continue;
-      if (aba === 'promos') desenhar();
-      let n = 0;
-      for (const [i, url] of LOJAS[k].paginas.entries()) {
-        if (semRede()) return;
-        dizerPasso(k, `promoções, ${i + 1} de ${LOJAS[k].paginas.length}`);
-        try { n += await lerPromos(k, url, http); leu++; } catch { /* conta-se abaixo */ }
-        await pausa(1200);
+      if (manual ? Date.now() - (m.quando || 0) >= 6e5 : Date.now() - (m.tentei || 0) >= 432e5) {
+        let n = 0;
+        for (const [i, url] of LOJAS[k].paginas.entries()) {
+          if (semRede()) return passo(k);
+          passo(k, `promoções ${i + 1}/${LOJAS[k].paginas.length}`);
+          try { n += await lerPromos(k, url, http); leu++; } catch { /* conta-se abaixo */ }
+          await pausa(1200);
+        }
+        leitura[k] = { ...m, tentei: Date.now(), ...(n ? { quando: Date.now(), erro: false } : { erro: true }) };
+        if (!n) falhou.add(LOJAS[k].nome);
+        await guardarCatalogo(k); await gravar('leitura', leitura); await fotografar(); desenhar();
       }
-      leitura[k] = { ...m, tentei: Date.now(), ...(n ? { quando: Date.now(), erro: false } : { erro: true }) };
-      if (!n) falhou.add(LOJAS[k].nome);
-      await guardarCatalogo(k); await gravar('leitura', leitura);
-    }
-    // 2. As categorias do que está na lista
-    for (const k of lojas.filter(temCatalogo)) {
-      if (semRede()) return;
-      try { dizerPasso(k, 'lista de categorias'); await atualizarIndice(k, http); } catch { falhou.add(LOJAS[k].nome); continue; }
-      const cats = porLer(k, nomes(), 0);
-      for (const c of cats) {
-        if (semRede()) return;
-        dizerPasso(k, 'preços da tua lista');
-        try { await lerCategoria(k, c, http); leu++; } catch { falhou.add(LOJAS[k].nome); }
-        await pausa(900);
-      }
-      if (cats.length) await guardarCatalogo(k);
-    }
+      passo(k);
+    }));
+    if (semRede()) return;
     aProcurar = false; await fotografar(); desenhar();
     // 3. O resto do catálogo, devagar e alternando as lojas
     if (local.cota?.dia !== hoje()) local.cota = { dia: hoje() };
@@ -129,7 +133,7 @@ async function atualizarPrecos(manual) {
     for (let i = 0; filas.some(f => f.l[i]); i++) for (const { k, l } of filas) {
       if (!l[i]) continue;
       if (semRede() || outraVez) return;
-      const g = progresso(k); dizerPasso(k, `catálogo, ${g.lidas} de ${g.total} categorias`);
+      const g = progresso(k); dizerPasso(`A ler o catálogo: ${LOJAS[k].nome}, ${g.lidas} de ${g.total} categorias`);
       try { await lerCategoria(k, l[i], http); leu++; } catch { /* fica para outro dia */ }
       local.cota[k] = (local.cota[k] || 0) + 1;
       if (i % 5 === 4) { await guardarCatalogo(k); await guardarLocal(); }
@@ -158,8 +162,8 @@ const ecras = {
     if (parteLista === 'onde' && itens.length) return topo + ecraOnde(porFazer);
     const p = porFazer.length ? plano(porFazer, vista.lojas, verOfertas) : null, um = p?.lojas[0];
     const linhas = itens.map(i => {
-      const m = melhorDe(verOfertas(i)), preco = m ? m.p.preco : i.preco;
-      const sub = [i.q > 1 ? i.q + ' un.' : '', m ? `${LOJAS[m.p.loja].nome}: ${m.p.nome}${m.p.tam ? ', ' + dizer(m.p.tam) : ''}` : !i.feito && aProcurar ? 'A procurar preços…' : ''].filter(Boolean).join(' · ');
+      const m = melhorDe(verOfertas(i)), preco = m ? comparado(m, i.q) : i.preco;
+      const sub = [i.q > 1 ? i.q + ' un.' : '', m ? `${LOJAS[m.p.loja].nome}: ${m.p.nome}${m.p.tam ? ', ' + emPack(m, i.q) : ''}` : !i.feito && aProcurar ? 'A procurar preços…' : ''].filter(Boolean).join(' · ');
       return `<li class="item ${i.feito ? 'feito' : ''}"><button class="visto" role="checkbox" aria-checked="${!!i.feito}" aria-label="${esc(i.nome)}" data-a="visto" data-id="${esc(i.id)}"><i></i></button>
         <button class="nome" data-a="item" data-id="${esc(i.id)}"><b>${esc(i.nome)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}${historico(i, m)}</button>
         ${m ? `<button class="etq" data-a="ofertas" data-id="${esc(i.id)}" aria-label="Comparar preços de ${esc(i.nome)}, desde ${euro(preco)}"><span class="preco ${ePromo(m.p) ? 'promo' : ''}">${euro(preco)}</span></button>` : preco ? `<span class="etq"><span class="preco">${euro(preco)}</span></span>` : '<span></span>'}</li>`;
@@ -252,6 +256,9 @@ function estadoPartilha() {
   if (s.erro) return `<p class="passou-txt" style="margin-top:8px">Não consegui enviar as alterações (${esc(s.erro)}). A app volta a tentar sozinha.</p>`;
   return `<p class="suave peq" style="margin-top:8px">${s.quando ? 'Último envio: ' + horas(s.quando) + '. ' : ''}${s.recebi ? 'Última receção: ' + horas(s.recebi) + '.' : 'Ainda não chegou nada do outro telemóvel. Abre a app nos dois ao mesmo tempo.'}</p>`;
 }
+// Preço do tamanho comparado. Num pack de 8 litros, 1 litro custa 0,82 € mas na caixa pagam-se 6,56 €.
+const comparado = (m, q) => m.custo / (q || 1);
+const emPack = (m, q) => Math.abs(comparado(m, q) - m.p.preco) > .015 ? `embalagem de ${dizer(m.p.tam)} por ${euro(m.p.preco)}` : dizer(m.p.tam);
 const nomeDe = r => (r.quem && registos.get('pessoa:' + r.quem)?.nome) || r.quemNome || '';
 const quanto = l => l.valor == null ? '<span class="suave peq">Sem valor</span>' : `<span class="v">${!l.pag && l.conta?.variavel ? '≈ ' : ''}${euro(l.valor)}</span>`;
 function linhaConta(l) {
@@ -271,16 +278,17 @@ function ecraOnde(itens) {
   if (!itens.length) return '<div class="papel vazio"><h3>Está tudo comprado</h3><p class="suave">Junta produtos à lista para comparar.</p></div>';
   const p = plano(itens, vista.lojas, verOfertas), um = p.lojas[0];
   if (!um) return `<div class="papel vazio"><h3>${aProcurar || aLer ? 'A procurar preços…' : 'Ainda sem preços para esta lista'}</h3><p class="suave" id="progresso">${aLer ? esc(aLer) : 'Carrega em Atualizar no separador Preços, com ligação à internet.'}</p></div>`;
-  const lojas = Object.keys(p.grupos).length, poupa = um.tudo - p.dividido, maior = p.lojas.at(-1).tudo;
+  const lojas = Object.keys(p.grupos).length, poupa = um.tudo - p.dividido, completa = p.lojas.find(l => !l.fora.length), maior = p.lojas.at(-1).tudo;
   const nomes = l => l.map(i => esc(i.nome)).join(', ');
   return `<div class="papel"><p class="suave">Mais barato numa só loja</p><p class="grande">${euro(um.total)}</p><p style="margin-top:8px">${etiquetaLoja(um.k)} ${um.fora.length ? `tem ${um.tem} de ${p.com} produtos. Falta${um.fora.length > 1 ? 'm' : ''}: ${nomes(um.fora)}, cerca de ${euro(um.resto)} noutra loja.` : `tem ${p.com === 1 ? 'o produto' : `os ${p.com} produtos`}.`}</p>
+      ${um.fora.length && completa ? `<p style="margin-top:8px">Para trazer tudo de uma vez: ${LOJAS[completa.k].nome}, ${euro(completa.total)}.</p>` : ''}
       ${lojas > 1 && poupa >= .01 ? `<p style="margin-top:8px"><strong>Comprando cada produto onde é mais barato: ${euro(p.dividido)}.</strong> Poupas ${euro(poupa)}, em ${lojas} lojas.</p>` : ''}</div>
     <h2>A lista toda, por loja</h2>
     <div class="papel cats">${p.lojas.map(l => `<div><div class="cat"><span>${etiquetaLoja(l.k)}</span><strong>${euro(l.tudo)}</strong></div><div class="fio"><i style="width:${l.tudo / maior * 100}%"></i></div><p class="suave peq">${l.fora.length ? `${euro(l.total)} aqui, mais ${euro(l.resto)} de ${l.fora.length} ${l.fora.length === 1 ? 'produto' : 'produtos'} noutra loja` : 'Tem tudo'}</p></div>`).join('')}</div>
     <p class="suave peq" style="margin-top:8px">Os totais comparam o mesmo tamanho em todas as lojas. Se só houver embalagens maiores, pagas mais na caixa.</p>
     <h2>O mais barato de cada produto</h2>
     ${Object.entries(p.grupos).sort((a, b) => b[1].length - a[1].length).map(([k, l]) => `<div class="papel grupo"><div class="cat"><span>${etiquetaLoja(k)}</span><strong>${euro(l.reduce((s, x) => s + x.m.custo, 0))}</strong></div>
-      ${l.map(({ i, m }) => `<button class="linha" data-a="ofertas" data-id="${esc(i.id)}"><span style="min-width:0">${esc(i.nome)}${i.q > 1 ? ' × ' + i.q : ''}<br><span class="suave peq">${esc(m.p.nome)}${m.p.tam ? ', ' + dizer(m.p.tam) : ''}${m.parecido ? ' (parecido)' : ''}</span></span><span class="preco ${ePromo(m.p) ? 'promo' : ''}">${euro(m.p.preco)}</span></button>`).join('')}</div>`).join('')}
+      ${l.map(({ i, m }) => `<button class="linha" data-a="ofertas" data-id="${esc(i.id)}"><span style="min-width:0">${esc(i.nome)}${i.q > 1 ? ' × ' + i.q : ''}<br><span class="suave peq">${esc(m.p.nome)}${m.p.tam ? ', ' + emPack(m, i.q) : ''}${m.parecido ? ' (parecido)' : ''}</span></span><span class="preco ${ePromo(m.p) ? 'promo' : ''}">${euro(m.custo)}</span></button>`).join('')}</div>`).join('')}
     ${p.sem.length ? `<h2>Sem preço</h2><div class="papel"><p>${nomes(p.sem)}</p><p class="suave peq" style="margin-top:6px">${aLer ? 'A app ainda está a ler preços.' : 'Experimenta um nome mais simples, por exemplo “arroz” em vez da marca.'}</p></div>` : ''}
     ${minhas().includes('intermarche') ? '<p class="suave peq" style="margin-top:12px">O Intermarché não permite leitura automática e não entra nesta comparação. Lidl e Aldi só publicam os produtos da semana.</p>' : '<p class="suave peq" style="margin-top:12px">Lidl e Aldi só publicam os produtos da semana, por isso aparecem com menos produtos.</p>'}`;
 }

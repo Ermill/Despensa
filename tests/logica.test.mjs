@@ -213,6 +213,13 @@ test('mais barato com ou sem promoção, ao mesmo tamanho', () => {
   assert.deepEqual([arroz.p.id, arroz.custo], ['pingodoce:2', .89]);
   assert.equal(ofertas({ nome: 'leite', fix: { pingodoce: 'pingodoce:1' } }, l).lojas.pingodoce.melhor.fixo, true);
 });
+test('variedades fora do normal só quando se pedem', () => {
+  const l = { continente: [P('continente', 1, 'Ovos de Codorniz', 1.29, '12 un'), P('continente', 2, 'Ovos Classe M', 2.4, '12 un'), P('continente', 3, 'Papel Higiénico Húmido', .8, '15 un'), P('continente', 4, 'Papel Higiénico 2 Folhas', 2.4, '12 un')] };
+  assert.equal(melhorDe(ofertas({ nome: 'ovos' }, l)).p.id, 'continente:2'); assert.equal(melhorDe(ofertas({ nome: 'ovos de codorniz' }, l)).p.id, 'continente:1');
+  assert.equal(melhorDe(ofertas({ nome: 'papel higienico' }, l)).p.id, 'continente:4');
+  const k = { x: [P('x', 1, 'Leite A', 6.56, '8 x 1 L'), P('x', 2, 'Leite B', .85, '1 L')] }; assert.equal(melhorDe(ofertas({ nome: 'leite' }, k)).p.id, 'x:2');
+  assert.ok(pontosCategoria(palavras('peito de frango'), '/supermercado/talho/frango/') >= 1.5);
+});
 test('onde fica mais barata a lista toda', () => {
   const p = plano([{ id: 'a', nome: 'leite' }, { id: 'b', nome: 'arroz' }, { id: 'c', nome: 'ovos' }, { id: 'd', nome: 'caviar' }], lojasT());
   assert.deepEqual(p.lojas.map(l => [l.k, l.total, l.resto, l.tudo, l.tem]), [['pingodoce', 1.88, 2.4, 4.28, 2], ['continente', 4.55, 0, 4.55, 3]]);
