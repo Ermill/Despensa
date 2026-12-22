@@ -26,9 +26,9 @@ App Android para a casa: lista de compras, orçamento mensal, contas para pagar,
 
 ## Limites conhecidos
 
-- As promoções são as que aparecem nas primeiras páginas das categorias de cada site, não o folheto inteiro. Os preços podem ser diferentes na loja.
+- Os preços vêm da primeira página de cada categoria dos sites do Continente, Pingo Doce e Auchan (até cerca de 36, 14 e 24 produtos por categoria). O catálogo enche-se aos poucos, até 40 categorias por loja e por dia, enquanto a app está aberta. Do Lidl e do Aldi só há os produtos da semana. Os preços podem ser diferentes na loja.
 - Se um supermercado mudar o site, a leitura dessa loja deixa de funcionar até se corrigir `src/js/promos.js`. A app avisa e o resto continua a funcionar.
-- A leitura respeita o `robots.txt` de cada site (verificado em dezembro de 2026) e é feita no máximo duas vezes por dia, salvo pedido manual. Antes de distribuir a app a mais pessoas, confirma os termos de cada site.
+- A leitura respeita o `robots.txt` de cada site (verificado em dezembro de 2026) uma página de cada vez em cada site: promoções no máximo duas vezes por dia, categorias da lista uma vez por dia. Antes de distribuir a app a mais pessoas, confirma os termos de cada site.
 - Em 2027, a Google vai exigir que as apps instaladas fora da Play Store estejam registadas. Para uso familiar há uma conta gratuita de «distribuição limitada», até 20 dispositivos.
 
 ## Desenvolvimento

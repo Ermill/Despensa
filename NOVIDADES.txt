@@ -1,2 +1,4 @@
-- Corrigida a partilha entre telemóveis: as alterações não estavam a ser enviadas.
-- Em Casa, vês quando foi o último envio e a última receção, e podes carregar em Acertar agora.
+- Preços de todos os produtos que a app consegue ler, não só promoções. Lê sozinha, começando pelo que está na lista.
+- Onde comprar: em que loja a lista fica mais barata e onde comprar cada produto.
+- Mostra o mais barato com ou sem promoção, comparando o mesmo tamanho.
+- Última compra e preço de agora, com a diferença.
