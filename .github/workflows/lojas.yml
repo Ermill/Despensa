@@ -1,0 +1,25 @@
+name: Atualizar a lista de lojas
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 3 * *'
+
+permissions:
+  contents: write
+
+jobs:
+  lojas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: node scripts/lojas.mjs
+      - name: Guardar, se mudou
+        run: |
+          git add src/lojas.json
+          git diff --cached --quiet && exit 0
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Atualizar a lista de lojas"
+          git push
