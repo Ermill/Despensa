@@ -1,8 +1,9 @@
 // Exporta e importa compras, contas, pagamentos e orçamento num CSV que abre no Excel português.
-import { registos, todos } from './estado.js';
+import { registos, todos, ePessoal, comDono } from './estado.js';
+import { CATEGORIAS } from './resumo.js';
 import { diaLocal } from './promos.js';
 
-const COLUNAS = ['Tipo', 'Data', 'Nome', 'Valor', 'Loja', 'Nota', 'Quem', 'Repete (meses)', 'Valor variável', 'Débito direto', 'Pago em', 'Id'];
+const COLUNAS = ['Tipo', 'Data', 'Nome', 'Valor', 'Loja', 'Nota', 'Quem', 'Repete (meses)', 'Valor variável', 'Débito direto', 'Pago em', 'De quem é', 'Categoria', 'Id'];
 const LOJA = { continente: 'Continente', pingodoce: 'Pingo Doce', auchan: 'Auchan', lidl: 'Lidl', intermarche: 'Intermarché', aldi: 'Aldi' };
 const simples = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const deLoja = s => Object.keys(LOJA).find(k => simples(LOJA[k]) === simples(s)) || '';
@@ -18,7 +19,7 @@ export function exportar() {
     ...todos('pag').map(p => ['Pagamento', p.venc, texto(p.nome), n(p.valor), '', '', texto(quem(p)), '', '', p.auto ? 'Sim' : '', p.pago, p.id]),
     ...todos('conta').map(c => ['Conta', c.inicio, texto(c.nome), n(c.valor), '', '', '', String(c.cada || 0), c.variavel ? 'Sim' : '', c.auto ? 'Sim' : '', '', c.id]),
     ...todos('orc').map(o => ['Orçamento', o.mes + '-01', '', n(o.valor), '', '', '', '', '', '', '', o.id])
-  ].sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+  ].map(l => { const id = l.pop(); return [...l, ePessoal(id) ? 'Pessoal' : 'Família', CATEGORIAS[registos.get(id).cat] || '', id]; }).sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
   return '\ufeff' + [COLUNAS, ...l].map(x => x.map(celula).join(';')).join('\r\n') + '\r\n';
 }
 
@@ -69,17 +70,18 @@ export function importar(s) {
     const tipo = simples(v('Tipo')), dia = data(v('Data')), valor = dinheiro(v('Valor')), id = v('Id');
     const chave = [tipo, dia, valor, t('Nome'), t('Loja'), t('Nota')].join('|');
     const ordem = repetidas[chave] = (repetidas[chave] || 0) + 1;
-    const novoId = p => id.startsWith(p + ':') && id.length < 120 ? id : `${p}:csv${impr(chave + '|' + ordem)}`;
+    const meu = simples(v('De quem é')) === 'pessoal', cat = Object.keys(CATEGORIAS).find(k => simples(CATEGORIAS[k]) === simples(v('Categoria')));
+    const novoId = p => comDono(id.replace(/^eu:/, '').startsWith(p + ':') && id.length < 120 ? id : `${p}:csv${impr(chave + '|' + ordem + (meu ? '|eu' : ''))}`, id ? ePessoal(id) : meu);
     let r = null;
     if (dia) {
       if (tipo === 'compra' && valor) r = { id: novoId('gasto'), t: 'gasto', data: dia, total: valor, loja: deLoja(v('Loja')), nota: t('Nota'), quemNome: t('Quem') };
       else if (tipo === 'conta' && t('Nome')) { const m = parseInt(v('Repete (meses)')) || 0; r = { id: novoId('conta'), t: 'conta', nome: t('Nome'), inicio: dia, valor, cada: [0, 1, 2, 3, 6, 12].includes(m) ? m : 0, variavel: sim('Valor variável'), auto: sim('Débito direto') }; }
-      else if (tipo === 'pagamento' && t('Nome') && valor != null) { const p = novoId('pag'); r = { id: p, t: 'pag', conta: p.split(':').slice(1, -1).join(':'), nome: t('Nome'), venc: dia, valor, pago: data(v('Pago em')) || dia, auto: sim('Débito direto'), quemNome: t('Quem') }; }
-      else if (tipo === 'orcamento' && valor > 0) r = { id: 'orc:' + dia.slice(0, 7), t: 'orc', mes: dia.slice(0, 7), valor };
+      else if (tipo === 'pagamento' && t('Nome') && valor != null) { const p = novoId('pag'); r = { id: p, t: 'pag', conta: p.replace(/^eu:/, '').split(':').slice(1, -1).join(':'), nome: t('Nome'), venc: dia, valor, pago: data(v('Pago em')) || dia, auto: sim('Débito direto'), quemNome: t('Quem') }; }
+      else if (tipo === 'orcamento' && valor > 0) r = { id: comDono('orc:' + dia.slice(0, 7), meu), t: 'orc', mes: dia.slice(0, 7), valor };
     }
     if (!r) erradas++;
     else if (registos.get(r.id) && !registos.get(r.id).x) iguais++;
-    else novos.push({ ...r, x: 0 });
+    else novos.push({ ...r, ...(cat ? { cat } : {}), x: 0 });
   }
   return { novos, iguais, erradas };
 }

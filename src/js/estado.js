@@ -1,5 +1,6 @@
 // Tudo fica guardado neste telemóvel (IndexedDB).
-// "registos" pode ser partilhado com a outra pessoa da casa; "local" nunca sai daqui.
+// "registos" é partilhado com a outra pessoa da casa, exceto os pessoais (id começado por "eu:").
+// Os pessoais e "local" nunca saem daqui.
 const DB = 'despensa';
 let db;
 const abrir = () => new Promise((ok, erro) => {
@@ -64,7 +65,9 @@ export async function acrescentar(lista) {
 export const apagar = id => { const r = registos.get(id); return guardar({ id, t: r.t, x: 1 }); };
 export const maisRecente = (a, b) => !b || a.u > b.u || (a.u === b.u && a.por > b.por);
 
-const valido = r => r && typeof r.id === 'string' && typeof r.t === 'string' && Number.isFinite(r.u) && typeof r.por === 'string';
+export const ePessoal = id => id.startsWith('eu:');
+export const comDono = (id, pessoal) => (pessoal ? 'eu:' : '') + id.replace(/^eu:/, '');
+const valido = r => r && typeof r.id === 'string' && !ePessoal(r.id) && typeof r.t === 'string' && Number.isFinite(r.u) && typeof r.por === 'string';
 export async function juntar(lista) {
   const novos = lista.filter(r => valido(r) && maisRecente(r, registos.get(r.id)));
   if (!novos.length) return 0;
@@ -75,16 +78,30 @@ export async function juntar(lista) {
   return novos.length;
 }
 
-export const todos = t => [...registos.values()].filter(r => r.t === t && !r.x);
+// quem: 'familia', 'pessoal' ou nada (tudo)
+export const todos = (t, quem) => [...registos.values()].filter(r => r.t === t && !r.x && (!quem || quem === 'tudo' || ePessoal(r.id) === (quem === 'pessoal')));
+
+// Passar de família a pessoal (ou o contrário) cria um registo novo e apaga o antigo,
+// para que o outro telemóvel deixe de o ter. Numa conta, os pagamentos vão atrás.
+export async function mudarDono(id, pessoal) {
+  const novo = comDono(id, pessoal);
+  if (novo === id) return id;
+  const r = registos.get(id), l = [{ ...r, id: novo, x: 0 }, { id, t: r.t, x: 1 }];
+  if (r.t === 'conta') for (const p of todos('pag').filter(p => p.conta === id)) {
+    l.push({ ...p, id: comDono(`pag:${novo}:${p.id.split(':').pop()}`, pessoal), conta: novo, x: 0 }, { id: p.id, t: 'pag', x: 1 });
+  }
+  await guardarVarios(l);
+  return novo;
+}
 
 // O orçamento de um mês vale para os seguintes até ser mudado.
-export function orcamento(mes) {
-  return todos('orc').filter(r => r.mes <= mes).sort((a, b) => b.mes.localeCompare(a.mes))[0]?.valor ?? null;
+export function orcamento(mes, quem = 'familia') {
+  return todos('orc', quem).filter(r => r.mes <= mes).sort((a, b) => b.mes.localeCompare(a.mes))[0]?.valor ?? null;
 }
-export function resumo(mes, hoje = new Date()) {
-  const gastos = todos('gasto').filter(g => g.data.startsWith(mes));
+export function resumo(mes, hoje = new Date(), quem = 'familia') {
+  const gastos = todos('gasto', quem).filter(g => g.data.startsWith(mes));
   const total = gastos.reduce((s, g) => s + Math.round(g.total * 100), 0) / 100;
-  const valor = orcamento(mes);
+  const valor = orcamento(mes, quem);
   const [a, m] = mes.split('-').map(Number);
   const dias = new Date(a, m, 0).getDate();
   const atual = hoje.getFullYear() === a && hoje.getMonth() + 1 === m;

@@ -6,7 +6,7 @@ import { lerPagina, dataAte, emVigor, futura, LOJAS } from '../src/js/promos.js'
 import { corresponde, melhores } from '../src/js/procura.js';
 import { cifrar, decifrar, derivar, novoCodigo, codigoValido, impressao } from '../src/js/sinc.js';
 import { registos, orcamento, resumo, maisRecente } from '../src/js/estado.js';
-import { lojasPerto, pedido } from '../src/js/perto.js';
+import { readFileSync } from 'node:fs';
 
 const r = await build({ entryPoints: ['src/js/talao.js'], bundle: true, write: false, format: 'esm', platform: 'node', external: ['tesseract.js', 'zxing-wasm/reader'] });
 const cod = r.outputFiles[0].text.replace(/import .*zxing-wasm\/reader";/, 'const readBarcodes=0, prepareZXingModule=()=>{};');
@@ -97,11 +97,13 @@ test('orçamento', () => {
   const r = resumo('2026-12', new Date(2026, 11, 22));
   assert.deepEqual([r.total, r.restam, r.faltam, r.porDia], [290, 210, 10, 21]);
 });
-test('lojas perto, com posição aproximada no pedido', () => {
-  const pos = { lat: 38.71234, lon: -9.13987 };
-  assert.ok(pedido(pos, 5).includes('38.71,-9.14')); assert.ok(!pedido(pos, 5).includes('38.712'));
-  const l = lojasPerto({ elements: [{ lat: 38.72, lon: -9.14, tags: { name: 'Lidl' } }, { center: { lat: 38.713, lon: -9.14 }, tags: { brand: 'Continente Bom Dia' } }, { lat: 38.71, lon: -9.14, tags: { name: 'Mercearia Zé' } }, { lat: 39.5, lon: -9.1, tags: { name: 'ALDI' } }] }, pos, 5);
-  assert.deepEqual(l.map(x => x.loja), ['continente', 'lidl']);
+test('lojas perto, com a lista que vai na app', async () => {
+  const o = await build({ entryPoints: ['src/js/perto.js'], bundle: true, write: false, format: 'esm' });
+  const { lojasPerto, noMapa } = await import('data:text/javascript;base64,' + Buffer.from(o.outputFiles[0].text).toString('base64'));
+  const l = lojasPerto({ lat: 38.7123, lon: -9.1399 }, 5);
+  assert.ok(l.length > 20 && l.every((x, i) => x.km <= 5 && (!i || x.km >= l[i - 1].km)));
+  assert.equal(new Set(JSON.parse(readFileSync('src/lojas.json')).lojas.map(x => x[0])).size, 6);
+  assert.equal(lojasPerto({ lat: 40, lon: -30 }, 30).length, 0); assert.match(noMapa(l[0]), /^https:\/\/www\.google\.com\/maps/);
 });
 
 import { vencimento, emAtraso, resumoContas, fecharAutomaticas, avisos, idPag, sugestao } from '../src/js/contas.js';
@@ -152,4 +154,33 @@ test('CSV gravado pelo Excel ou escrito à mão', () => {
   const r = importar(s); assert.equal(r.novos.length, 2); assert.equal(r.erradas, 1);
   assert.deepEqual([r.novos[0].data, r.novos[0].total, r.novos[0].loja], ['2026-12-05', 1234.5, 'intermarche']); assert.notEqual(r.novos[0].id, r.novos[1].id);
   assert.throws(() => importar('a,b\n1,2')); assert.equal(dinheiro('12.50'), 12.5); assert.equal(dinheiro('abc'), null);
+});
+
+import { evolucao, painel, palpite, categoria, escala } from '../src/js/resumo.js';
+import { todos, comDono, juntar, ePessoal } from '../src/js/estado.js';
+test('família e pessoal não se misturam', async () => {
+  limpar([{ id: 'gasto:a', t: 'gasto', data: '2026-12-01', total: 50 }, { id: 'eu:gasto:b', t: 'gasto', data: '2026-12-02', total: 5, nota: 'tabaco' }, { id: 'orc:2026-12', t: 'orc', mes: '2026-12', valor: 400 }, { id: 'eu:orc:2026-12', t: 'orc', mes: '2026-12', valor: 60 }]);
+  assert.equal(resumo('2026-12').restam, 350); assert.equal(resumo('2026-12', new Date(), 'pessoal').restam, 55);
+  assert.deepEqual([todos('gasto').length, todos('gasto', 'tudo').length, todos('gasto', 'familia').length], [2, 2, 1]);
+  const antes = impressao(registos); registos.set('eu:gasto:c', { id: 'eu:gasto:c', t: 'gasto', u: 9, por: 'x' });
+  assert.deepEqual(impressao(registos), antes, 'os pessoais nem na impressão aparecem');
+  assert.equal(await juntar([{ id: 'eu:gasto:z', t: 'gasto', u: 99, por: 'y' }]), 0, 'nem se aceitam de fora');
+  const c = { id: 'eu:conta:1', cada: 1 }; assert.equal(idPag(c, '2026-12'), 'eu:pag:eu:conta:1:2026-12'); assert.ok(ePessoal(idPag(c, '2026-12')));
+  assert.equal(comDono('eu:gasto:1', false), 'gasto:1'); assert.equal(comDono('eu:gasto:1', true), 'eu:gasto:1');
+});
+test('CSV guarda de quem é e a categoria', () => {
+  limpar([{ id: 'eu:conta:1', t: 'conta', nome: 'Ginásio', valor: 30, inicio: '2026-12-01', cada: 1, cat: 'lazer' }, { id: 'eu:pag:eu:conta:1:2026-12', t: 'pag', conta: 'eu:conta:1', nome: 'Ginásio', venc: '2026-12-01', valor: 30, pago: '2026-12-01' }, { id: 'eu:orc:2026-12', t: 'orc', mes: '2026-12', valor: 60 }, { id: 'gasto:1', t: 'gasto', data: '2026-12-01', total: 9 }]);
+  const s = exportar(); registos.clear(); const { novos } = importar(s);
+  assert.deepEqual(novos.map(r => r.id).sort(), ['eu:conta:1', 'eu:orc:2026-12', 'eu:pag:eu:conta:1:2026-12', 'gasto:1']);
+  assert.equal(novos.find(r => r.t === 'conta').cat, 'lazer'); assert.equal(novos.find(r => r.t === 'pag').conta, 'eu:conta:1');
+  const m = importar('Tipo;Data;Valor;Nota;De quem é\nCompra;2026-12-01;5;tabaco;Pessoal\n').novos[0]; assert.ok(ePessoal(m.id));
+});
+test('painel: evolução, média e categorias', () => {
+  limpar([{ id: 'conta:r', t: 'conta', nome: 'Renda', inicio: '2026-10-05', cada: 1, valor: 600 }, ...['10', '11', '12'].map(m => ({ id: 'pag:conta:r:2026-' + m, t: 'pag', conta: 'conta:r', nome: 'Renda', venc: `2026-${m}-05`, valor: 600, pago: '2026-12-01' })), { id: 'gasto:1', t: 'gasto', data: '2026-11-03', total: 100.1 }, { id: 'gasto:2', t: 'gasto', data: '2026-12-03', total: 250.2 }, { id: 'eu:gasto:3', t: 'gasto', data: '2026-12-03', total: 5, nota: 'Tabaco' }]);
+  assert.deepEqual(evolucao('2026-12', 3, 'familia').map(x => x.total), [600, 700.1, 850.2]);
+  const p = painel('2026-12', 'familia'); assert.equal(p.meses, 2); assert.equal(p.media, 650.05); assert.deepEqual(p.cats.map(c => [c.k, c.v, c.media]), [['casa', 600, 600], ['mercado', 250.2, 50.05]]);
+  assert.equal(painel('2026-12', 'tudo').atual.total, 855.2); assert.deepEqual(painel('2026-12', 'pessoal').cats[0].k, 'tabaco'); assert.equal(painel('2026-12', 'pessoal').media, null);
+  assert.deepEqual(evolucao('2027-02', 3).map(x => x.mes), ['2026-12', '2027-01', '2027-02']);
+  assert.deepEqual([0, 45, 101, 850, 1000, 1001].map(escala), [100, 60, 200, 1000, 1000, 2000]);
+  assert.deepEqual(['Renda da casa', 'EDP luz', 'Seguro do carro', 'Farmácia', 'xpto'].map(palpite), ['casa', 'servicos', 'transportes', 'saude', null]); assert.equal(categoria({ t: 'gasto' }), 'mercado');
 });

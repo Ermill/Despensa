@@ -1,7 +1,7 @@
 // Partilha entre os telemóveis da mesma casa.
 // As alterações vão cifradas (AES-GCM 256) por um serviço público de recados (ntfy.sh), que as apaga
 // ao fim de 12 horas. A chave só existe nos telemóveis emparelhados: o serviço não consegue ler nada.
-import { registos, local, juntar, guardarLocal, aoMudar } from './estado.js';
+import { registos, local, juntar, guardarLocal, aoMudar, ePessoal } from './estado.js';
 
 const SERVICO = 'https://ntfy.sh/';
 const LIMITE = 2900; // bytes cifrados por recado (o serviço aceita 4096 já em base64)
@@ -38,11 +38,12 @@ const fnv = (s, h = 0x811c9dc5) => { for (let i = 0; i < s.length; i++) h = Math
 const grupo = id => fnv(id) % GRUPOS;
 export function impressao(mapa) {
   const g = new Array(GRUPOS).fill(0);
-  for (const r of mapa.values()) g[grupo(r.id)] = (g[grupo(r.id)] + fnv(r.id + '|' + r.u + '|' + r.por)) >>> 0;
+  for (const r of mapa.values()) if (!ePessoal(r.id)) g[grupo(r.id)] = (g[grupo(r.id)] + fnv(r.id + '|' + r.u + '|' + r.por)) >>> 0;
   return g;
 }
 
 async function enviar(obj) {
+  if (obj.r?.some(r => ePessoal(r.id))) throw new Error('registo pessoal na partilha');
   const u8 = await cifrar(chave, { de: local.aparelho, ...obj });
   if (u8.length > LIMITE && obj.r?.length > 1) {
     const m = obj.r.length >> 1;
@@ -81,7 +82,7 @@ async function tratar(mensagens) {
   const faltam = new Set();
   for (const g of ultimas.values()) g.forEach((h, i) => { if (h !== minha[i]) faltam.add(i); });
   if (faltam.size) {
-    const r = [...registos.values()].filter(x => faltam.has(grupo(x.id)));
+    const r = [...registos.values()].filter(x => !ePessoal(x.id) && faltam.has(grupo(x.id)));
     if (r.length) await enviar({ r });
     // Pede de volta o que a outra pessoa tiver de mais recente, sem entrar em ciclo.
     if (Date.now() - (tratar.pedi || 0) > 5000) { tratar.pedi = Date.now(); await enviar({ g: minha }); }
@@ -118,7 +119,10 @@ export function desligar() { clearTimeout(queda); queda = null; fonte?.close(); 
 
 aoMudar((mudados, meus) => {
   if (!meus || !local.casa) return;
-  for (const r of mudados) fila.set(r.id, r);
+  // Os gastos pessoais nunca entram na fila de envio.
+  const enviaveis = mudados.filter(r => !ePessoal(r.id));
+  if (!enviaveis.length) return;
+  for (const r of enviaveis) fila.set(r.id, r);
   clearTimeout(relogio);
   relogio = setTimeout(() => emFila(despachar), 1500);
 });

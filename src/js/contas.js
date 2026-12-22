@@ -1,7 +1,7 @@
 // Contas para pagar. Ficam separadas do orçamento das compras.
 // conta: { id, t:'conta', nome, valor, inicio, cada (meses; 0 = uma vez), variavel, auto }
 // pag:   { id:'pag:<conta>:<AAAA-MM>', t:'pag', conta, nome, venc, valor, pago, quem, auto }
-import { registos, todos, acrescentar } from './estado.js';
+import { registos, todos, acrescentar, comDono, ePessoal } from './estado.js';
 import { diaLocal } from './promos.js';
 
 export const REPETE = { 0: 'Uma vez', 1: 'Todos os meses', 2: 'De 2 em 2 meses', 3: 'De 3 em 3 meses', 6: 'De 6 em 6 meses', 12: 'Todos os anos' };
@@ -15,7 +15,7 @@ export function vencimento(c, mes) {
   const ultimo = new Date(+mes.slice(0, 4), +mes.slice(5, 7), 0).getDate();
   return `${mes}-${String(Math.min(+c.inicio.slice(8, 10), ultimo)).padStart(2, '0')}`;
 }
-export const idPag = (c, mes) => `pag:${c.id}:${c.cada ? mes : 'unica'}`;
+export const idPag = (c, mes) => comDono(`pag:${c.id}:${c.cada ? mes : 'unica'}`, ePessoal(c.id));
 const pagamento = (c, mes) => { const p = registos.get(idPag(c, mes)); return p && !p.x ? p : null; };
 
 export function sugestao(c) {
@@ -24,9 +24,9 @@ export function sugestao(c) {
 }
 const linha = (c, mes, venc) => ({ conta: c, mes, venc, nome: c.nome, valor: sugestao(c), auto: !!c.auto, pag: null });
 
-export function doMes(mes) {
+export function doMes(mes, quem) {
   const l = [], usados = new Set();
-  for (const c of todos('conta')) {
+  for (const c of todos('conta', quem)) {
     const venc = vencimento(c, mes);
     if (!venc) continue;
     const p = pagamento(c, mes);
@@ -34,13 +34,13 @@ export function doMes(mes) {
     l.push(p ? { ...linha(c, mes, venc), venc: p.venc, nome: p.nome, valor: p.valor, pag: p } : linha(c, mes, venc));
   }
   // Pagamentos de contas entretanto apagadas ou mudadas continuam no histórico.
-  for (const p of todos('pag')) if (!usados.has(p.id) && p.venc.startsWith(mes)) l.push({ conta: registos.get(p.conta), mes, venc: p.venc, nome: p.nome, valor: p.valor, auto: !!p.auto, pag: p });
+  for (const p of todos('pag', quem)) if (!usados.has(p.id) && p.venc.startsWith(mes)) l.push({ conta: registos.get(p.conta), mes, venc: p.venc, nome: p.nome, valor: p.valor, auto: !!p.auto, pag: p });
   return l.sort((a, b) => a.venc.localeCompare(b.venc) || a.nome.localeCompare(b.nome));
 }
 
-export function emAtraso(hoje = diaLocal(new Date())) {
+export function emAtraso(hoje = diaLocal(new Date()), quem) {
   const l = [], fim = nMes(hoje);
-  for (const c of todos('conta')) {
+  for (const c of todos('conta', quem)) {
     if (c.auto) continue;
     for (let n = Math.max(nMes(c.inicio), fim - 24); n <= fim; n++) {
       const mes = deN(n), venc = vencimento(c, mes);
@@ -58,8 +58,8 @@ export function proximas(hoje = diaLocal(new Date()), meses = 3) {
   return l.sort((a, b) => a.venc.localeCompare(b.venc));
 }
 const somar = l => l.reduce((s, x) => s + Math.round((x.valor || 0) * 100), 0) / 100;
-export function resumoContas(mes) {
-  const l = doMes(mes), pagas = l.filter(x => x.pag), falta = l.filter(x => !x.pag);
+export function resumoContas(mes, quem) {
+  const l = doMes(mes, quem), pagas = l.filter(x => x.pag), falta = l.filter(x => !x.pag);
   return { linhas: l, pagas, falta, pago: somar(pagas), porPagar: somar(falta), semValor: falta.filter(x => x.valor == null).length };
 }
 

@@ -1,6 +1,6 @@
 # Despensa
 
-App Android para a casa: lista de compras, orçamento mensal, contas para pagar e promoções do Continente, Pingo Doce, Auchan, Lidl e Aldi. Do Intermarché abre o site, porque este não permite leitura automática.
+App Android para a casa: lista de compras, orçamento mensal, contas para pagar, evolução dos gastos e promoções do Continente, Pingo Doce, Auchan, Lidl e Aldi. Do Intermarché abre o site, porque este não permite leitura automática.
 
 ## Instalar no telemóvel
 
@@ -14,12 +14,13 @@ App Android para a casa: lista de compras, orçamento mensal, contas para pagar 
 | Dados | Onde ficam |
 |---|---|
 | Lista, compras, orçamento, contas, nomes | Nos telemóveis da casa |
+| Gastos e contas pessoais | Só no telemóvel de quem os regista; nunca entram na partilha |
 | Localização e lojas próximas | Só no telemóvel que fez a pesquisa |
 | Fotografia do talão | Lida no telemóvel; a cópia temporária é apagada quando a app volta a arrancar |
 | Promoções | Lidas dos sites pelo telemóvel; nunca publicadas aqui |
 
 - **Partilha:** desligada até criares um código da casa. As alterações vão cifradas (AES‑256) pelo serviço público [ntfy.sh](https://ntfy.sh), que as guarda até 12 horas. O serviço vê o endereço IP e as horas, mas não o conteúdo. Se os telemóveis passarem mais tempo desencontrados, acertam-se quando ambos usarem a app no mesmo período de 12 horas.
-- **Lojas próximas:** o pedido ao OpenStreetMap leva a posição arredondada a cerca de 1 km.
+- **Lojas próximas:** a lista das lojas do país (OpenStreetMap) vai dentro da app, por isso a localização não sai do telemóvel. É atualizada todos os meses neste projeto e chega aos telemóveis na versão seguinte da app.
 - **Avisos das contas:** são marcados no próprio telemóvel, por volta das 9h. Uma conta criada no outro telemóvel só gera aviso neste depois de abrires a app.
 - **Sem cópia automática na nuvem:** desinstalar a app apaga os dados desse telemóvel. Em *Casa → Exportar CSV* podes guardar uma cópia (por exemplo, no Drive) e repô-la com *Importar CSV*. A lista de compras não vai no ficheiro. Com a partilha ligada, o outro telemóvel tem uma cópia.
 

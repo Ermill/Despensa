@@ -7,11 +7,13 @@
   --fundo: #eef1f0; --papel: #fff; --tinta: #16211f; --suave: #586663; --linha: #d5dcda;
   --verde: #0c5c4c; --verde-claro: #dcebe6; --sobre-verde: #fff;
   --etiqueta: #ffd91a; --sobre-etiqueta: #16211f; --perigo: #b3261e; --perigo-claro: #fbe4e1;
+  --s1: #00846a; --s2: #c07f00;
   --num: "Barlow Condensed", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) { :root {
   --fundo: #111817; --papel: #1b2523; --tinta: #e9efed; --suave: #a0afab; --linha: #33403d;
   --verde: #7fd0b9; --verde-claro: #223b35; --sobre-verde: #0b231d; --perigo: #ff9d92; --perigo-claro: #43211d;
+  --s1: #3fa98d; --s2: #c98500;
 } }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -76,9 +78,29 @@ label.rot { display: block; font-weight: 600; margin: 14px 0 6px; }
 .linha .v { font: 700 21px/1 var(--num); white-space: nowrap; }
 .vazio { text-align: center; padding: 34px 20px; } .vazio p { max-width: 34ch; margin: 6px auto 0; }
 
-.partes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 14px; background: var(--linha); border-radius: 10px; }
+.partes { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; margin-bottom: 14px; background: var(--linha); border-radius: 10px; }
 .partes button { min-height: 44px; border: 0; border-radius: 7px; background: none; font-weight: 600; }
 .partes button[aria-pressed=true] { background: var(--papel); }
+.escolha { border: 0; margin: 14px 0; } .escolha input { position: absolute; opacity: 0; }
+.escolha span { display: grid; place-items: center; min-height: 44px; border-radius: 7px; font-weight: 600; }
+.escolha input:checked + span { background: var(--papel); } .escolha input:focus-visible + span { outline: 3px solid var(--verde); }
+.legenda { display: flex; gap: 18px; font-size: 14px; } .legenda span { display: flex; align-items: center; gap: 7px; } .legenda i { width: 12px; height: 12px; border-radius: 3px; }
+.s1 { background: var(--s1); } .s2 { background: var(--s2); }
+.grafico { position: relative; margin-top: 30px; padding-left: 52px; }
+.eixo { position: absolute; left: 0; right: 0; top: 0; height: 170px; font-size: 13px; color: var(--suave); font-variant-numeric: tabular-nums; }
+.eixo span { position: absolute; left: 0; right: 0; line-height: 0; } .eixo span::after { content: ""; position: absolute; left: 52px; right: 0; border-top: 1px solid var(--linha); }
+.colunas { position: relative; display: flex; }
+.colunas button { flex: 1; min-width: 0; padding: 0; border: 0; background: none; }
+.coluna { position: relative; height: 170px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; }
+.coluna i { width: min(24px, 68%); flex: none; min-height: 2px; } .coluna i:first-of-type { border-radius: 4px 4px 0 0; }
+.coluna b { font: 700 17px/1 var(--num); margin-bottom: 3px; white-space: nowrap; background: var(--papel); }
+.mes { display: block; padding: 8px 0 6px; font-size: 13px; color: var(--suave); }
+.colunas button[aria-pressed=true] .mes { color: var(--tinta); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+summary { min-height: 44px; display: flex; align-items: center; color: var(--verde); font-weight: 600; cursor: pointer; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; } th, td { text-align: right; padding: 8px 0 8px 6px; border-top: 1px solid var(--linha); } th:first-child, td:first-child { text-align: left; padding-left: 0; white-space: nowrap; }
+.cats { display: grid; gap: 16px; } .cat { display: flex; justify-content: space-between; gap: 12px; } .cat strong { font: 700 20px/1.2 var(--num); white-space: nowrap; }
+.frase:first-letter { text-transform: uppercase; }
+.fio { height: 8px; margin: 6px 0 4px; } .fio i { display: block; height: 100%; min-width: 2px; background: var(--s1); border-radius: 0 4px 4px 0; }
 .opcao { display: flex; gap: 12px; align-items: center; min-height: 48px; margin-top: 6px; }
 .opcao input { width: 22px; height: 22px; flex: none; accent-color: var(--verde); }
 .oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
