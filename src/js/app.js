@@ -4,10 +4,13 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import qrcode from 'qrcode-generator';
 import { iniciar, local, guardarLocal, registos, todos, guardar, guardarVarios, apagar, aoMudar, resumo, orcamento, ePessoal, comDono, mudarDono, aleatorio, ler, gravar } from './estado.js';
-import { LOJAS, recolher, emVigor, futura, diaLocal, num } from './promos.js';
-import { melhores, palavras } from './procura.js';
+import { LOJAS, futura, diaLocal, ePromo } from './promos.js';
+import { palavras, contem } from './procura.js';
+import { ofertas, melhorDe, plano, ultima, variacao, chave, precosDoTalao } from './comparar.js';
+import { abrirCatalogo, guardarCatalogo, produtos, promocoes, lerPromos, atualizarIndice, porLer, lerCategoria, categoriasPara, temCatalogo, progresso } from './catalogo.js';
+import { dizer, porUnidade, NOME_U } from './medidas.js';
 import { ligar, desligar, novoCodigo, codigoValido, ouvirEstado, enviarCom } from './sinc.js';
-import { lerTalao, lerCodigos, NIFS } from './talao.js';
+import { lerTalao, lerCodigos, lerSoTexto, NIFS } from './talao.js';
 import { REPETE, resumoContas, emAtraso, idPag, fecharAutomaticas, avisos } from './contas.js';
 import { exportar, importar, abrirTexto, dinheiro } from './csv.js';
 import { CATEGORIAS, categoria, palpite, evolucao, painel, escala } from './resumo.js';
@@ -23,7 +26,7 @@ const dia = d => new Date(d + 'T12:00').toLocaleDateString('pt-PT', { day: 'nume
 const urlOk = u => /^https:\/\//.test(u || '') ? u : '';
 const etiquetaLoja = k => LOJAS[k] ? `<span class="loja" style="--c:${LOJAS[k].cor}">${LOJAS[k].nome}</span>` : '<span class="suave peq">Outra loja</span>';
 
-let aba = 'lista', parte = 'compras', dono = 'familia', periodo = 6, mes = mesDe(hoje()), promos = {}, filtro = '', busca = '', aLer = null, sinc = 'fora', nova = null;
+let aba = 'lista', parte = 'compras', dono = 'familia', periodo = 6, mes = mesDe(hoje()), leitura = {}, partePrecos = 'promos', parteLista = 'lista', filtro = '', busca = '', aLer = null, sinc = 'fora', nova = null;
 
 const icones = {
   lista: '<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
@@ -39,8 +42,34 @@ function avisar(t) { $('#aviso').innerHTML = `<div>${esc(t)}</div>`; clearTimeou
 
 // ---------- Promoções ----------
 const minhas = () => local.lojas || Object.keys(LOJAS);
-const ativas = () => minhas().flatMap(k => (promos[k]?.lista || []).filter(p => emVigor(p)));
-const agora = () => ativas().filter(p => !futura(p));
+// Fotografia do catálogo usada pelos ecrãs, com índice por palavra para a pesquisa ser imediata.
+let vista = { lojas: {}, idx: {}, id: new Map() }, memo = new Map();
+async function fotografar() {
+  const v = { lojas: {}, idx: {}, id: new Map() }; let n = 0;
+  for (const k of minhas()) {
+    const l = v.lojas[k] = produtos(k), idx = v.idx[k] = new Map();
+    for (const p of l) {
+      v.id.set(p.id, p);
+      for (const w of new Set(palavras(p.nome + ' ' + p.marca))) { const a = idx.get(w); if (a) a.push(p); else idx.set(w, [p]); }
+      if (++n % 1500 === 0) await new Promise(r => setTimeout(r));
+    }
+  }
+  vista = v; memo = new Map();
+}
+function verOfertas(i) {
+  if (!memo.has(i.id + i.u)) {
+    const q = palavras(i.nome), m = palavras(i.marca || ''), p1 = q[0], p2 = q.find(x => !m.includes(x)), por = {};
+    for (const k of Object.keys(vista.lojas)) {
+      const l = new Set([...(vista.idx[k].get(p1) || []), ...(p2 !== p1 && vista.idx[k].get(p2) || [])]);
+      const f = i.fix?.[k] && vista.id.get(i.fix[k]); if (f) l.add(f);
+      por[k] = [...l];
+    }
+    memo.set(i.id + i.u, ofertas(i, por));
+  }
+  return memo.get(i.id + i.u);
+}
+const ativas = () => minhas().flatMap(promocoes);
+const pausa = ms => new Promise(r => setTimeout(r, ms));
 
 async function http(url, opcoes = {}) {
   if (Capacitor.isNativePlatform()) {
@@ -53,68 +82,118 @@ async function http(url, opcoes = {}) {
   return r.text();
 }
 
-async function atualizarPromos(manual) {
-  if (aLer) return;
-  const velhas = minhas().filter(k => LOJAS[k].paginas.length && (manual ? Date.now() - (promos[k]?.quando || 0) > 6e5 : Date.now() - (promos[k]?.tentei || 0) > 432e5));
-  if (!velhas.length) { if (manual) avisar('As promoções foram lidas há poucos minutos.'); return; }
-  if (!manual && local.soWifi && navigator.connection?.type === 'cellular') return;
-  const total = velhas.reduce((s, k) => s + LOJAS[k].paginas.length, 0);
-  let feitas = 0, falhou = [];
-  aLer = '0%'; if (aba === 'promos') desenhar();
-  for (const k of velhas) {
-    const r = await recolher(k, http, () => { aLer = Math.round(++feitas / total * 100) + '%'; const e = $('#progresso'); if (e) e.textContent = `A ler ${LOJAS[k].nome}… ${aLer}`; });
-    // Se um site mudou ou falhou, ficam as últimas promoções lidas e a app diz de quando são.
-    if (r.promos.length) promos[k] = { lista: r.promos, quando: Date.now(), tentei: Date.now() };
-    else { promos[k] = { lista: [], quando: 0, ...promos[k], tentei: Date.now(), erro: true }; falhou.push(LOJAS[k].nome); }
-    await gravar('promos', promos);
+const TURNO = 40; // categorias de catálogo por loja e por dia
+let outraVez = false, aProcurar = false;
+async function atualizarPrecos(manual) {
+  if (aLer) { outraVez = true; return; }
+  const semRede = () => document.hidden || (!manual && local.soWifi && navigator.connection?.type === 'cellular');
+  if (semRede()) return;
+  const lojas = minhas().filter(k => LOJAS[k].paginas.length), nomes = () => todos('item').map(i => i.nome);
+  const dizerPasso = (k, t) => { aLer = `A ler ${LOJAS[k].nome}: ${t}`; const e = $('#progresso'); if (e) e.textContent = aLer; };
+  aLer = 'A preparar…'; aProcurar = true;
+  const falhou = new Set(); let leu = 0;
+  try {
+    // 1. Promoções e folhetos da semana
+    for (const k of lojas) {
+      const m = leitura[k] || {};
+      if (manual ? Date.now() - (m.quando || 0) < 6e5 : Date.now() - (m.tentei || 0) < 432e5) continue;
+      if (aba === 'promos') desenhar();
+      let n = 0;
+      for (const [i, url] of LOJAS[k].paginas.entries()) {
+        if (semRede()) return;
+        dizerPasso(k, `promoções, ${i + 1} de ${LOJAS[k].paginas.length}`);
+        try { n += await lerPromos(k, url, http); leu++; } catch { /* conta-se abaixo */ }
+        await pausa(1200);
+      }
+      leitura[k] = { ...m, tentei: Date.now(), ...(n ? { quando: Date.now(), erro: false } : { erro: true }) };
+      if (!n) falhou.add(LOJAS[k].nome);
+      await guardarCatalogo(k); await gravar('leitura', leitura);
+    }
+    // 2. As categorias do que está na lista
+    for (const k of lojas.filter(temCatalogo)) {
+      if (semRede()) return;
+      try { dizerPasso(k, 'lista de categorias'); await atualizarIndice(k, http); } catch { falhou.add(LOJAS[k].nome); continue; }
+      const cats = porLer(k, nomes(), 0);
+      for (const c of cats) {
+        if (semRede()) return;
+        dizerPasso(k, 'preços da tua lista');
+        try { await lerCategoria(k, c, http); leu++; } catch { falhou.add(LOJAS[k].nome); }
+        await pausa(900);
+      }
+      if (cats.length) await guardarCatalogo(k);
+    }
+    aProcurar = false; await fotografar(); desenhar();
+    // 3. O resto do catálogo, devagar e alternando as lojas
+    if (local.cota?.dia !== hoje()) local.cota = { dia: hoje() };
+    const filas = lojas.filter(temCatalogo).map(k => ({ k, l: porLer(k, [], Math.max(0, TURNO - (local.cota[k] || 0))) }));
+    for (let i = 0; filas.some(f => f.l[i]); i++) for (const { k, l } of filas) {
+      if (!l[i]) continue;
+      if (semRede() || outraVez) return;
+      const g = progresso(k); dizerPasso(k, `catálogo, ${g.lidas} de ${g.total} categorias`);
+      try { await lerCategoria(k, l[i], http); leu++; } catch { /* fica para outro dia */ }
+      local.cota[k] = (local.cota[k] || 0) + 1;
+      if (i % 5 === 4) { await guardarCatalogo(k); await guardarLocal(); }
+      await pausa(2500);
+    }
+    if (manual && !leu) avisar('Os preços já estão atualizados.');
+  } finally {
+    for (const k of lojas) await guardarCatalogo(k);
+    await guardarLocal(); await fotografar();
+    aLer = null; aProcurar = false;
+    if (falhou.size) avisar('Não consegui ler: ' + [...falhou].join(', ') + '.');
+    desenhar();
+    if (outraVez) { outraVez = false; setTimeout(() => atualizarPrecos(manual).catch(console.error), 300); }
   }
-  aLer = null;
-  if (falhou.length) avisar('Não consegui ler: ' + falhou.join(', ') + '.');
-  desenhar();
 }
+let tNovo;
+const procurarPrecos = () => { clearTimeout(tNovo); tNovo = setTimeout(() => atualizarPrecos().catch(console.error), 2500); };
 
 // ---------- Ecrãs ----------
 const ecras = {
   lista() {
     const itens = todos('item').sort((a, b) => (!!a.feito - !!b.feito) || a.criado - b.criado);
-    const ofertas = agora();
-    const r = resumo(mesDe(hoje()));
-    let estimado = 0, com = 0;
+    const r = resumo(mesDe(hoje())), porFazer = itens.filter(i => !i.feito);
+    const topo = `<div class="topo"><h1>Lista de compras</h1>${estadoSinc()}</div>
+      ${itens.length ? `<div class="partes"><button aria-pressed="${parteLista === 'lista'}" data-a="parte-lista" data-id="lista">Lista</button><button aria-pressed="${parteLista === 'onde'}" data-a="parte-lista" data-id="onde">Onde comprar</button></div>` : ''}`;
+    if (parteLista === 'onde' && itens.length) return topo + ecraOnde(porFazer);
+    const p = porFazer.length ? plano(porFazer, vista.lojas, verOfertas) : null, um = p?.lojas[0];
     const linhas = itens.map(i => {
-      const o = melhores(i.nome, ofertas, 1)[0];
-      const p = i.preco ?? o?.preco;
-      if (!i.feito && p) { estimado += p * (i.q || 1); com++; }
-      const sub = [i.q > 1 ? i.q + ' un.' : '', o ? `${LOJAS[o.loja].nome}: ${o.nome}` : ''].filter(Boolean).join(' · ');
+      const m = melhorDe(verOfertas(i)), preco = m ? m.p.preco : i.preco;
+      const sub = [i.q > 1 ? i.q + ' un.' : '', m ? `${LOJAS[m.p.loja].nome}: ${m.p.nome}${m.p.tam ? ', ' + dizer(m.p.tam) : ''}` : !i.feito && aProcurar ? 'A procurar preços…' : ''].filter(Boolean).join(' · ');
       return `<li class="item ${i.feito ? 'feito' : ''}"><button class="visto" role="checkbox" aria-checked="${!!i.feito}" aria-label="${esc(i.nome)}" data-a="visto" data-id="${esc(i.id)}"><i></i></button>
-        <button class="nome" data-a="item" data-id="${esc(i.id)}"><b>${esc(i.nome)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</button>
-        ${o ? `<button class="etq" data-a="ofertas" data-id="${esc(i.id)}" aria-label="Ver promoções de ${esc(i.nome)}, desde ${euro(o.preco)}"><span class="preco promo">${euro(o.preco)}</span></button>` : i.preco ? `<span class="etq"><span class="preco">${euro(i.preco)}</span></span>` : '<span></span>'}</li>`;
+        <button class="nome" data-a="item" data-id="${esc(i.id)}"><b>${esc(i.nome)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}${historico(i, m)}</button>
+        ${m ? `<button class="etq" data-a="ofertas" data-id="${esc(i.id)}" aria-label="Comparar preços de ${esc(i.nome)}, desde ${euro(preco)}"><span class="preco ${ePromo(m.p) ? 'promo' : ''}">${euro(preco)}</span></button>` : preco ? `<span class="etq"><span class="preco">${euro(preco)}</span></span>` : '<span></span>'}</li>`;
     }).join('');
-    const porFazer = itens.filter(i => !i.feito).length;
-    return `<div class="topo"><h1>Lista de compras</h1>${estadoSinc()}</div>
-      ${r.valor == null ? `<button class="mini" data-a="orcamento"><span>Define quanto queres gastar por mês</span><strong>Definir</strong></button>`
+    return topo + `${r.valor == null ? `<button class="mini" data-a="orcamento"><span>Define quanto queres gastar por mês</span><strong>Definir</strong></button>`
         : `<button class="mini ${r.restam < 0 ? 'passou' : ''}" data-aba="gastos"><span>${r.restam < 0 ? 'Acima do orçamento' : 'Ainda podes gastar este mês'}</span><strong>${euro(Math.abs(r.restam))}</strong></button>`}
       <form class="juntar" data-f="juntar"><input name="nome" aria-label="Produto a juntar" placeholder="Leite, ovos, detergente…" autocomplete="off" enterkeyhint="done" maxlength="80"><button class="bt forte">Juntar</button></form>
-      ${itens.length ? `<ul class="lista">${linhas}</ul>` : `<div class="papel vazio"><h3>A lista está vazia</h3><p class="suave">Escreve o que falta em casa. Se houver promoção, o preço aparece logo ao lado.</p></div>`}
-      ${com ? `<p class="suave peq" style="margin-top:12px">Estimativa para ${com} de ${porFazer} produtos com preço conhecido: <strong>${euro(estimado)}</strong></p>` : ''}
+      ${itens.length ? `<ul class="lista">${linhas}</ul>` : `<div class="papel vazio"><h3>A lista está vazia</h3><p class="suave">Escreve o que falta em casa. A app procura o preço mais barato nas tuas lojas.</p></div>`}
+      ${um ? `<button class="mini" style="margin-top:12px" data-a="parte-lista" data-id="onde"><span>Mais barato numa só loja: ${LOJAS[um.k].nome}${um.fora.length ? ` (falta${um.fora.length > 1 ? 'm' : ''} ${um.fora.length})` : ''}</span><strong>${euro(um.total)}</strong></button>` : ''}
       ${itens.some(i => i.feito) ? '<button class="liga" data-a="limpar">Tirar da lista os já comprados</button>' : ''}`;
   },
   promos() {
     const chaves = minhas();
     if (filtro && !chaves.includes(filtro)) filtro = '';
-    const q = palavras(busca);
-    const l = ativas().filter(p => (!filtro || p.loja === filtro) && q.every(x => palavras(p.nome + ' ' + p.marca).some(y => y.startsWith(x))))
-      .sort((a, b) => futura(a) - futura(b) || (b.desc || 0) - (a.desc || 0));
-    const quando = Math.max(0, ...chaves.map(k => promos[k]?.quando || 0));
+    const q = palavras(busca), tudo = partePrecos === 'todos';
+    const quais = chaves.filter(k => !filtro || k === filtro);
+    let l = tudo ? (q.length ? quais.flatMap(k => vista.lojas[k] || []) : []) : ativas().filter(p => quais.includes(p.loja));
+    l = l.filter(p => contem(q, p));
+    if (tudo) l.sort((a, b) => (porUnidade(a) ?? 1e9) - (porUnidade(b) ?? 1e9) || a.preco - b.preco); else l.sort((a, b) => futura(a) - futura(b) || (b.desc || 0) - (a.desc || 0));
+    const quando = Math.max(0, ...chaves.map(k => leitura[k]?.quando || 0));
     const semLeitura = chaves.filter(k => !LOJAS[k].paginas.length && (!filtro || filtro === k));
-    const falhou = chaves.filter(k => promos[k]?.erro);
-    return `<div class="topo"><h1>Promoções</h1><button class="bt" data-a="atualizar" ${aLer ? 'disabled' : ''}>Atualizar</button></div>
-      <p class="suave peq" id="progresso">${aLer ? 'A ler as promoções… ' + aLer : quando ? 'Lidas ' + new Date(quando).toLocaleString('pt-PT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '. Confirma sempre o preço na loja.' : 'Ainda não foram lidas promoções.'}</p>
+    const falhou = chaves.filter(k => leitura[k]?.erro);
+    const contas = quais.filter(k => LOJAS[k].paginas.length).map(k => ({ k, ...progresso(k) }));
+    return `<div class="topo"><h1>Preços</h1><button class="bt" data-a="atualizar" ${aLer ? 'disabled' : ''}>Atualizar</button></div>
+      <div class="partes"><button aria-pressed="${!tudo}" data-a="parte-precos" data-id="promos">Promoções</button><button aria-pressed="${tudo}" data-a="parte-precos" data-id="todos">Todos os produtos</button></div>
+      <p class="suave peq" id="progresso">${aLer ? esc(aLer) : quando ? 'Lidos ' + horas(quando) + '. Confirma sempre o preço na loja.' : 'Ainda não foram lidos preços.'}</p>
       ${falhou.length ? `<p class="peq passou-txt">Não consegui ler ${falhou.map(k => LOJAS[k].nome).join(', ')} da última vez.</p>` : ''}
-      <div class="juntar"><input id="busca" type="search" aria-label="Procurar promoções" placeholder="Procurar" value="${esc(busca)}"></div>
+      <div class="juntar"><input id="busca" type="search" aria-label="${tudo ? 'Procurar um produto' : 'Procurar promoções'}" placeholder="${tudo ? 'Procurar um produto' : 'Procurar'}" value="${esc(busca)}"></div>
       <div class="fichas"><button class="ficha" aria-pressed="${!filtro}" data-a="filtro" data-id="">Todas</button>${chaves.map(k => `<button class="ficha" aria-pressed="${filtro === k}" data-a="filtro" data-id="${k}">${LOJAS[k].nome}</button>`).join('')}</div>
-      <div id="resultados">${semLeitura.map(k => `<div class="papel" style="margin-bottom:12px"><strong>${LOJAS[k].nome}</strong><p class="suave peq">Este site não permite leitura automática. Podes ver o folheto e juntar à lista o que te interessar.</p><button class="liga" data-a="abrir" data-id="${LOJAS[k].folheto}">Abrir o site do ${LOJAS[k].nome}</button></div>`).join('')}
-      ${l.length ? `<ul class="lista">${l.slice(0, 120).map(oferta).join('')}</ul>${l.length > 120 ? `<p class="suave peq" style="margin-top:10px">A mostrar 120 de ${l.length}. Usa a pesquisa para encontrar o resto.</p>` : ''}`
-        : filtro && semLeitura.length ? '' : `<div class="papel vazio"><h3>${busca ? 'Nada encontrado' : 'Sem promoções para mostrar'}</h3><p class="suave">${busca ? 'Experimenta uma palavra mais simples, como “café”.' : 'Carrega em Atualizar para ler os sites das tuas lojas.'}</p></div>`}</div>`;
+      <div id="resultados">${!tudo || q.length ? '' : `<div class="papel"><p>A app vai lendo os preços sozinha enquanto está aberta. O que tens na lista vem primeiro.</p>
+        <table style="margin-top:12px"><thead><tr><th>Loja</th><th>Produtos</th><th>Categorias lidas</th></tr></thead><tbody>${contas.map(c => `<tr><td>${LOJAS[c.k].nome}</td><td>${c.n.toLocaleString('pt-PT')}</td><td>${temCatalogo(c.k) ? (c.total ? `${c.lidas} de ${c.total}` : 'Por começar') : 'Só os da semana'}</td></tr>`).join('')}</tbody></table></div>`}
+      ${semLeitura.map(k => `<div class="papel" style="margin:12px 0"><strong>${LOJAS[k].nome}</strong><p class="suave peq">Este site não permite leitura automática, por isso não entra na comparação de preços.</p><button class="liga" data-a="abrir" data-id="${LOJAS[k].folheto}">Abrir o site do ${LOJAS[k].nome}</button></div>`).join('')}
+      ${l.length ? `<ul class="lista">${l.slice(0, 80).map(oferta).join('')}</ul>${l.length > 80 ? `<p class="suave peq" style="margin-top:10px">A mostrar 80 de ${l.length}. Escreve mais uma palavra para afinar.</p>` : ''}`
+        : (filtro && semLeitura.length) || (tudo && !q.length) ? '' : `<div class="papel vazio"><h3>${busca ? 'Nada encontrado' : 'Sem promoções para mostrar'}</h3><p class="suave">${busca ? (tudo ? 'Pode ainda não ter sido lido. Junta-o à lista e a app procura-o primeiro.' : 'Experimenta uma palavra mais simples, como “café”.') : 'Carrega em Atualizar para ler os sites das tuas lojas.'}</p></div>`}</div>`;
   },
   gastos() {
     const q = parte !== 'resumo' && dono === 'tudo' ? 'familia' : dono, meu = q === 'pessoal';
@@ -162,7 +241,7 @@ const ecras = {
       <h2>Definições</h2>
       <div class="papel"><label class="rot" for="aviso-dias" style="margin-top:0">Avisar das contas</label><select class="campo" id="aviso-dias">${[[0, 'Só no próprio dia'], [1, '1 dia antes e no próprio dia'], [3, '3 dias antes e no próprio dia'], [5, '5 dias antes e no próprio dia'], [7, '7 dias antes e no próprio dia'], [-1, 'Não avisar']].map(([v, n]) => `<option value="${v}" ${local.avisoDias === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
         ${semAvisos ? '<p class="peq passou-txt" style="margin-top:8px">O Android está a bloquear os avisos desta app. Autoriza-os nas definições do telemóvel.</p>' : ''}
-        <div style="height:10px"></div><label style="display:flex;gap:12px;align-items:center;min-height:44px"><input type="checkbox" id="wifi" ${local.soWifi ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--verde)"><span>Ler promoções sozinho só com Wi‑Fi</span></label></div>
+        <div style="height:10px"></div><label style="display:flex;gap:12px;align-items:center;min-height:44px"><input type="checkbox" id="wifi" ${local.soWifi ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--verde)"><span>Ler preços sozinho só com Wi‑Fi</span></label></div>
       <p class="suave peq" style="margin-top:14px">Versão ${__VERSAO__}. Não é uma app oficial de nenhum supermercado.</p>
       ${nova ? `<button class="bt forte cheio" style="margin-top:10px" data-a="atualizar-app">Atualizar para a versão ${esc(nova.v)}</button>` : __REPO__ ? '<button class="liga" data-a="procurar-versao">Procurar atualizações</button>' : ''}`;
   }
@@ -178,6 +257,56 @@ const quanto = l => l.valor == null ? '<span class="suave peq">Sem valor</span>'
 function linhaConta(l) {
   const sub = l.pag ? [l.auto ? 'Débito direto' : 'Paga', dia(l.pag.pago), nomeDe(l.pag)] : [l.auto ? 'Débito direto a' : l.venc < hoje() ? 'Prazo passou a' : l.venc === hoje() ? 'Paga até hoje' : 'Até', l.venc === hoje() && !l.auto ? '' : dia(l.venc)];
   return `<li><button class="linha" data-a="pagar" data-id="${esc(l.conta?.id || l.pag?.id)}|${l.mes}"><span style="min-width:0;overflow-wrap:anywhere">${esc(l.nome)}<br><span class="peq ${!l.pag && !l.auto && l.venc < hoje() ? 'passou-txt' : 'suave'}">${l.pag ? sub.filter(Boolean).map(esc).join(' · ') : sub.filter(Boolean).join(' ')}</span></span>${quanto(l)}</button></li>`;
+}
+// "Última compra 0,86 € no Lidl a 3 dez · agora mais 0,03 €"
+function historico(i, m) {
+  const u = ultima(i); if (!u) return '';
+  // Compara com a mesma loja, se houver preço; senão, com o mais barato.
+  const mesma = verOfertas(i).lojas[u.loja]?.melhor, v = variacao(u, (mesma || m)?.p);
+  const onde = LOJAS[u.loja] ? ' no ' + LOJAS[u.loja].nome : '';
+  const por = v?.u ? '/' + NOME_U[v.u] : '';
+  return `<small>Última compra: ${euro(v ? v.antes : u.preco)}${por}${onde}, ${dia(u.data)}${v ? `. ${mesma ? 'Agora lá' : 'Agora'}: ${euro(v.agora)}${por} <span class="${v.dif > 0 ? 'subiu' : v.dif < 0 ? 'desceu' : ''}">${v.dif > 0 ? `▲ ${euro(v.dif)}` : v.dif < 0 ? `▼ ${euro(-v.dif)}` : 'igual'}</span>` : ''}</small>`;
+}
+function ecraOnde(itens) {
+  if (!itens.length) return '<div class="papel vazio"><h3>Está tudo comprado</h3><p class="suave">Junta produtos à lista para comparar.</p></div>';
+  const p = plano(itens, vista.lojas, verOfertas), um = p.lojas[0];
+  if (!um) return `<div class="papel vazio"><h3>${aProcurar || aLer ? 'A procurar preços…' : 'Ainda sem preços para esta lista'}</h3><p class="suave" id="progresso">${aLer ? esc(aLer) : 'Carrega em Atualizar no separador Preços, com ligação à internet.'}</p></div>`;
+  const lojas = Object.keys(p.grupos).length, poupa = um.tudo - p.dividido, maior = p.lojas.at(-1).tudo;
+  const nomes = l => l.map(i => esc(i.nome)).join(', ');
+  return `<div class="papel"><p class="suave">Mais barato numa só loja</p><p class="grande">${euro(um.total)}</p><p style="margin-top:8px">${etiquetaLoja(um.k)} ${um.fora.length ? `tem ${um.tem} de ${p.com} produtos. Falta${um.fora.length > 1 ? 'm' : ''}: ${nomes(um.fora)}, cerca de ${euro(um.resto)} noutra loja.` : `tem ${p.com === 1 ? 'o produto' : `os ${p.com} produtos`}.`}</p>
+      ${lojas > 1 && poupa >= .01 ? `<p style="margin-top:8px"><strong>Comprando cada produto onde é mais barato: ${euro(p.dividido)}.</strong> Poupas ${euro(poupa)}, em ${lojas} lojas.</p>` : ''}</div>
+    <h2>A lista toda, por loja</h2>
+    <div class="papel cats">${p.lojas.map(l => `<div><div class="cat"><span>${etiquetaLoja(l.k)}</span><strong>${euro(l.tudo)}</strong></div><div class="fio"><i style="width:${l.tudo / maior * 100}%"></i></div><p class="suave peq">${l.fora.length ? `${euro(l.total)} aqui, mais ${euro(l.resto)} de ${l.fora.length} ${l.fora.length === 1 ? 'produto' : 'produtos'} noutra loja` : 'Tem tudo'}</p></div>`).join('')}</div>
+    <p class="suave peq" style="margin-top:8px">Os totais comparam o mesmo tamanho em todas as lojas. Se só houver embalagens maiores, pagas mais na caixa.</p>
+    <h2>O mais barato de cada produto</h2>
+    ${Object.entries(p.grupos).sort((a, b) => b[1].length - a[1].length).map(([k, l]) => `<div class="papel grupo"><div class="cat"><span>${etiquetaLoja(k)}</span><strong>${euro(l.reduce((s, x) => s + x.m.custo, 0))}</strong></div>
+      ${l.map(({ i, m }) => `<button class="linha" data-a="ofertas" data-id="${esc(i.id)}"><span style="min-width:0">${esc(i.nome)}${i.q > 1 ? ' × ' + i.q : ''}<br><span class="suave peq">${esc(m.p.nome)}${m.p.tam ? ', ' + dizer(m.p.tam) : ''}${m.parecido ? ' (parecido)' : ''}</span></span><span class="preco ${ePromo(m.p) ? 'promo' : ''}">${euro(m.p.preco)}</span></button>`).join('')}</div>`).join('')}
+    ${p.sem.length ? `<h2>Sem preço</h2><div class="papel"><p>${nomes(p.sem)}</p><p class="suave peq" style="margin-top:6px">${aLer ? 'A app ainda está a ler preços.' : 'Experimenta um nome mais simples, por exemplo “arroz” em vez da marca.'}</p></div>` : ''}
+    ${minhas().includes('intermarche') ? '<p class="suave peq" style="margin-top:12px">O Intermarché não permite leitura automática e não entra nesta comparação. Lidl e Aldi só publicam os produtos da semana.</p>' : '<p class="suave peq" style="margin-top:12px">Lidl e Aldi só publicam os produtos da semana, por isso aparecem com menos produtos.</p>'}`;
+}
+function folhaOfertas(id) {
+  const i = registos.get(id), o = verOfertas(i), linha = (k, x, sel) => `<li class="escolher"><div style="min-width:0"><strong>${esc(x.p.nome)}</strong><br><span class="suave peq">${[x.p.marca, dizer(x.p.tam) || x.p.emb, x.p.tam ? euro(porUnidade(x.p)) + '/' + NOME_U[x.p.tam.u] : '', x.p.desc ? '−' + x.p.desc + '%' : '', x.p.nota].filter(Boolean).map(esc).join(' · ')}</span></div>
+    <div class="p"><span class="preco ${ePromo(x.p) ? 'promo' : ''}">${euro(x.p.preco)}</span></div>
+    <div class="acoes">${sel ? `<span class="suave peq">${x.fixo ? 'Escolhido por ti' : 'Usado na comparação'}</span>` : `<button class="liga" data-a="fixar" data-id="${esc(id + '|' + k + '|' + x.p.id)}">Comparar com este</button>`}${urlOk(x.p.url) ? `<button class="liga" data-a="abrir" data-id="${esc(x.p.url)}">Ver no site</button>` : ''}</div></li>`;
+  const l = Object.entries(o.lojas).sort((a, b) => (a[1].melhor?.custo ?? 1e9) - (b[1].melhor?.custo ?? 1e9));
+  abrirFolha(i.nome, `${o.alvo ? `<p class="suave">A comparar embalagens de ${dizer({ n: 1, ...o.alvo })} ou parecidas, com ou sem promoção.</p>` : ''}${historico(i, melhorDe(o)).replace(/small/g, 'p')}
+    ${l.map(([k, x]) => { const outros = x.l.filter(y => y.p.id !== x.melhor?.p.id).slice(0, 8); return `<h2 style="margin-top:20px;font-size:18px">${LOJAS[k].nome}</h2><ul class="lista escolhas">${x.melhor ? linha(k, x.melhor, true) : ''}</ul>${x.melhor ? '' : '<p class="suave peq">Só tem tamanhos muito diferentes.</p>'}${outros.length ? `<details><summary>${x.melhor ? `Outros ${outros.length} produtos` : 'Ver produtos'}</summary><ul class="lista escolhas">${outros.map(y => linha(k, y)).join('')}</ul></details>` : ''}`; }).join('') || '<p>Ainda não há preços para este produto.</p>'}`);
+}
+// Depois de registar a compra: quanto custou cada produto riscado da lista.
+function folhaItens({ loja, data, meu, ficheiro }) {
+  const l = todos('item').filter(i => i.feito); if (!l.length) return;
+  abrirFolha('Quanto custou cada produto?', `<p class="suave">Assim a app diz-te depois se o preço subiu ou desceu. ${ficheiro ? '<span id="lendo">A ler os preços do talão…</span>' : 'Os valores sugeridos são os do site: corrige pelos do talão.'}</p>
+    <form data-f="precos" data-loja="${esc(loja)}" data-data="${esc(data)}" data-meu="${meu ? 1 : ''}">${l.map(i => { const x = verOfertas(i).lojas[loja]?.melhor; return `<div class="precoitem"><label for="v-${esc(i.id)}">${esc(i.nome)}<br><span class="suave peq" data-origem="${esc(i.id)}">${x ? 'Preço do site' : 'Sem sugestão'}</span></label><input class="campo" id="v-${esc(i.id)}" name="${esc(i.id)}" inputmode="decimal" placeholder="0,00" value="${x ? x.p.preco.toFixed(2).replace('.', ',') : ''}"></div>`; }).join('')}
+    <p class="suave peq" style="margin-top:12px">Preço de uma embalagem. O que deixares em branco não é guardado. Os produtos saem da lista.</p>
+    <div class="pilha"><button class="bt forte">Guardar preços</button><button type="button" class="bt" data-a="fechar">Agora não</button></div></form>`);
+  if (!ficheiro) return;
+  const tocados = new Set(), f = folha.querySelector('form'); f.addEventListener('input', e => tocados.add(e.target.name));
+  lerSoTexto(ficheiro).then(t => {
+    if (!f.isConnected) return;
+    const v = precosDoTalao(t, l); let n = 0;
+    for (const id in v) { if (tocados.has(id)) continue; f.elements[id].value = v[id].toFixed(2).replace('.', ','); f.querySelector(`[data-origem="${CSS.escape(id)}"]`).textContent = 'Lido do talão, confirma'; n++; }
+    $('#lendo').textContent = n ? `Li ${n} de ${l.length} no talão. Confirma-os.` : 'Não consegui ler os preços no talão. Os valores são os do site.';
+  }).catch(() => { const e = $('#lendo'); if (e) e.textContent = 'Não consegui ler os preços no talão.'; });
 }
 function ecraContas(compras, q) {
   const r = resumoContas(mes, q), esteMes = mes === mesDe(hoje());
@@ -223,9 +352,10 @@ function ecraResumo(q) {
 const estadoSinc = () => local.casa ? `<span class="suave peq">${{ ok: 'Partilhada', erro: 'Sem ligação', 'a ligar': 'A atualizar…' }[sinc] || ''}</span>` : '';
 
 function oferta(p) {
-  return `<li class="oferta"><div class="q">${etiquetaLoja(p.loja)}<h3>${esc(p.nome)}</h3><p class="suave peq">${[p.marca, p.emb].filter(Boolean).map(esc).join(' · ')}</p>
-    <p class="suave peq">${[p.desc ? '−' + p.desc + '%' : '', p.nota, futura(p) ? 'a partir de ' + dia(p.de) : '', p.ate ? 'até ' + dia(p.ate) : ''].filter(Boolean).map(esc).join(' · ')}</p></div>
-    <div class="p"><span class="preco promo">${euro(p.preco)}</span>${p.antes ? `<s>${euro(p.antes)}</s>` : ''}</div>
+  const un = porUnidade(p);
+  return `<li class="oferta"><div class="q">${etiquetaLoja(p.loja)}<h3>${esc(p.nome)}</h3><p class="suave peq">${[p.marca, dizer(p.tam) || p.emb, un ? euro(un) + '/' + NOME_U[p.tam.u] : ''].filter(Boolean).map(esc).join(' · ')}</p>
+    <p class="suave peq">${[p.desc ? '−' + p.desc + '%' : '', p.nota, futura(p) ? 'a partir de ' + dia(p.de) : '', p.ate ? 'até ' + dia(p.ate) : '', Date.now() - p.visto > 2 * 864e5 ? 'lido a ' + dia(diaLocal(new Date(p.visto))) : ''].filter(Boolean).map(esc).join(' · ')}</p></div>
+    <div class="p"><span class="preco ${ePromo(p) ? 'promo' : ''}">${euro(p.preco)}</span>${p.antes ? `<s>${euro(p.antes)}</s>` : ''}</div>
     <div class="acoes"><button class="liga" data-a="juntar-oferta" data-id="${esc(p.id)}">Juntar à lista</button>${urlOk(p.url) ? `<button class="liga" data-a="abrir" data-id="${esc(p.url)}">Ver no site</button>` : ''}</div></li>`;
 }
 
@@ -236,7 +366,7 @@ function desenhar(topo) {
   if (dentro && ['meu-nome', 'raio', 'busca', 'aviso-dias'].includes(id)) return;
   $('#ecra').innerHTML = ecras[aba]();
   const alerta = emAtraso().length || resumoContas(mesDe(hoje())).falta.some(l => !l.auto && l.venc === hoje());
-  $('#menu').innerHTML = [['lista', 'Lista'], ['promos', 'Promoções'], ['talao', 'Talão'], ['gastos', 'Orçamento'], ['casa', 'Casa']]
+  $('#menu').innerHTML = [['lista', 'Lista'], ['promos', 'Preços'], ['talao', 'Talão'], ['gastos', 'Orçamento'], ['casa', 'Casa']]
     .map(([k, n]) => k === 'talao' ? `<button class="talao" data-a="talao">${icone(k)}${n}</button>` : `<button data-aba="${k}" ${aba === k ? 'aria-current="page"' : ''}>${icone(k)}${n}${k === 'gastos' && alerta ? '<i class="ponto"><span class="oculto">Há contas por pagar</span></i>' : ''}</button>`).join('');
   if (texto !== null) { const i = $('.juntar input'); if (i) { i.value = texto; i.focus(); } }
   if (topo) scrollTo(0, 0);
@@ -261,6 +391,7 @@ const escolhaCat = (v, livre) => `<label class="rot" for="cat">Categoria</label>
 const opLojas = v => Object.entries(LOJAS).map(([k, l]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${l.nome}</option>`).join('') + `<option value="" ${v ? '' : 'selected'}>Outra loja</option>`;
 
 function folhaGasto(g = {}, texto = '') {
+  if (!texto) fotoTalao = null;
   abrirFolha(g.id && registos.has(g.id) ? 'Compra' : 'Registar compra', `${texto ? `<p class="suave">${esc(texto)}</p>` : ''}
     <form data-f="gasto" data-id="${esc(g.id || '')}" data-nif="${esc(g.nif || '')}">
       ${escolhaDono(g.id && registos.has(g.id) ? ePessoal(g.id) : donoAtual() === 'pessoal')}
@@ -357,7 +488,7 @@ $('#ficheiro').onchange = async e => {
     <div class="pilha">${r.novos.length ? '<button class="bt forte" data-a="importar-ja">Juntar</button>' : ''}<button class="bt" data-a="fechar">${r.novos.length ? 'Cancelar' : 'Fechar'}</button></div>`);
 };
 
-let modoFoto = 'talao';
+let modoFoto = 'talao', fotoTalao = null;
 const escolherFoto = (modo, origem) => { modoFoto = modo; $(origem).value = ''; $(origem).click(); };
 async function tratarFoto(ficheiro) {
   if (!ficheiro) return;
@@ -375,6 +506,7 @@ async function tratarFoto(ficheiro) {
     campo.value = r.total.toFixed(2).replace('.', ',');
     return avisar(r.modo === 'qr' ? 'Valor lido do código QR. Confirma a data limite.' : 'Valor lido do texto. Confirma antes de guardar.');
   }
+  fotoTalao = ficheiro;
   abrirFolha('A ler o talão', '<p id="passo" role="status">A abrir a fotografia…</p>');
   let r;
   try { r = await lerTalao(ficheiro, t => { const e = $('#passo'); if (e) e.textContent = t; }); }
@@ -396,7 +528,7 @@ $('#camara').onchange = $('#galeria').onchange = e => tratarFoto(e.target.files[
 
 // ---------- Ações ----------
 const acoes = {
-  fechar, atualizar: () => atualizarPromos(true), abrir: id => urlOk(id) && window.open(id, '_blank', 'noopener'),
+  fechar, atualizar: () => atualizarPrecos(true).catch(console.error), abrir: id => urlOk(id) && window.open(id, '_blank', 'noopener'),
   visto: id => { const i = registos.get(id); guardar({ id, feito: i.feito ? 0 : 1 }); },
   limpar: async () => { for (const i of todos('item').filter(i => i.feito)) await apagar(i.id); },
   item(id) {
@@ -405,10 +537,13 @@ const acoes = {
       <div class="dois"><div><label class="rot" for="i-q">Quantidade</label><input class="campo" id="i-q" name="q" type="number" inputmode="numeric" min="1" max="99" value="${i.q || 1}"></div><div><label class="rot" for="i-p">Preço (opcional)</label><input class="campo" id="i-p" name="preco" inputmode="decimal" value="${i.preco ? i.preco.toFixed(2).replace('.', ',') : ''}"></div></div>
       <div class="pilha"><button class="bt forte">Guardar</button><button type="button" class="bt perigo" data-a="apagar" data-id="${esc(id)}">Tirar da lista</button></div></form>`);
   },
-  ofertas(id) { const i = registos.get(id); abrirFolha(i.nome, `<p class="suave">As mais baratas nas tuas lojas</p><ul class="lista" style="margin:12px -16px 0">${melhores(i.nome, agora(), 8).map(oferta).join('')}</ul>`); },
+  ofertas: folhaOfertas,
+  'parte-lista': id => { parteLista = id; desenhar(true); if (id === 'onde') procurarPrecos(); },
+  'parte-precos': id => { partePrecos = id; desenhar(); },
+  async fixar(x) { const [id, k, ...p] = x.split('|'), i = registos.get(id); await guardar({ id, fix: { ...i.fix, [k]: p.join('|') } }); folhaOfertas(id); },
   async 'juntar-oferta'(id) {
-    const p = ativas().find(p => p.id === id); if (!p) return;
-    await guardar({ t: 'item', nome: p.nome.slice(0, 80), preco: p.preco, q: 1, criado: Date.now() });
+    const p = vista.id.get(id) || ativas().find(p => p.id === id); if (!p) return;
+    await guardar({ t: 'item', nome: p.nome.slice(0, 80), marca: p.marca, fix: { [p.loja]: p.id }, q: 1, criado: Date.now() }); procurarPrecos();
     avisar('Junto à lista.');
   },
   filtro: id => { filtro = id; desenhar(); },
@@ -448,7 +583,7 @@ const acoes = {
   'foto-casa': () => escolherFoto('casa', '#camara'),
   sair: () => abrirFolha('Deixar de partilhar?', `<p>Os dados que já tens ficam neste telemóvel, mas deixam de ser atualizados com o outro. O outro telemóvel também fica com a cópia dele.</p><div class="pilha"><button class="bt perigo" data-a="sair-ja">Deixar de partilhar</button><button class="bt" data-a="fechar">Cancelar</button></div>`),
   async 'sair-ja'() { desligar(); local.casa = null; local.sinc = null; sinc = 'fora'; await guardarLocal(); fechar(); desenhar(); },
-  async loja(id) { const s = new Set(minhas()); s.has(id) ? s.delete(id) : s.add(id); if (!s.size) return avisar('Escolhe pelo menos uma loja.'); local.lojas = Object.keys(LOJAS).filter(k => s.has(k)); await guardarLocal(); desenhar(); },
+  async loja(id) { const s = new Set(minhas()); s.has(id) ? s.delete(id) : s.add(id); if (!s.size) return avisar('Escolhe pelo menos uma loja.'); local.lojas = Object.keys(LOJAS).filter(k => s.has(k)); await guardarLocal(); await fotografar(); desenhar(); },
   async perto() {
     avisar('A procurar lojas…');
     let pos;
@@ -456,17 +591,18 @@ const acoes = {
     const l = lojasPerto(pos, local.raio);
     if (!l.length) return avisar(`Não encontrei as tuas lojas a menos de ${local.raio} km. Aumenta a distância.`);
     local.posicao = pos; local.perto = l.slice(0, 60); local.lojas = Object.keys(LOJAS).filter(k => l.some(x => x.loja === k));
-    await guardarLocal(); desenhar(); avisar(`${l.length} ${l.length === 1 ? 'loja' : 'lojas'} até ${local.raio} km. As promoções mostram só estas marcas.`);
+    await guardarLocal(); await fotografar(); desenhar(); avisar(`${l.length} ${l.length === 1 ? 'loja' : 'lojas'} até ${local.raio} km. Os preços mostram só estas marcas.`);
   }
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-a],[data-aba]'); if (!b) return;
-  if (b.dataset.aba) { aba = b.dataset.aba; if (aba === 'gastos') mes = mesDe(hoje()); desenhar(true); $('#ecra').focus({ preventScroll: true }); if (aba === 'promos') atualizarPromos(); return; }
+  if (b.dataset.aba) { aba = b.dataset.aba; if (aba === 'gastos') mes = mesDe(hoje()); desenhar(true); $('#ecra').focus({ preventScroll: true }); if (aba === 'promos') procurarPrecos(); return; }
   acoes[b.dataset.a]?.(b.dataset.id);
 });
 const formularios = {
-  async juntar(f) { const nome = f.nome.value.trim(); if (!nome) return; f.nome.value = ''; await guardar({ t: 'item', nome, q: 1, criado: Date.now() }); $('.juntar input')?.focus(); },
-  async item(f, id) { const nome = f.nome.value.trim(); if (!nome) return; await guardar({ id, nome, q: Math.min(99, Math.max(1, parseInt(f.q.value) || 1)), preco: valor(f.preco.value) || null }); fechar(); },
+  async juntar(f) { const nome = f.nome.value.trim(); if (!nome) return; f.nome.value = ''; await guardar({ t: 'item', nome, q: 1, criado: Date.now() }); procurarPrecos(); $('.juntar input')?.focus(); },
+  async item(f, id) { const nome = f.nome.value.trim(); if (!nome) return; const novoNome = nome !== registos.get(id).nome; if (novoNome) procurarPrecos();
+    await guardar({ id, nome, ...(novoNome ? { fix: null, marca: '' } : {}), q: Math.min(99, Math.max(1, parseInt(f.q.value) || 1)), preco: valor(f.preco.value) || null }); fechar(); },
   async orcamento(f, m) { const v = valor(f.valor.value); if (!(v > 0)) return avisar('Escreve um valor maior do que zero.'); await guardar({ id: comDono('orc:' + m, f.dataset.dono === 'pessoal'), t: 'orc', mes: m, valor: v }); fechar(); },
   async gasto(f, id) {
     const total = valor(f.total.value); if (!total) return avisar('Escreve o total da compra.');
@@ -475,8 +611,9 @@ const formularios = {
     await guardar({ id, t: 'gasto', x: 0, cat: f.cat.value, total, data: f.data.value, loja: f.loja.value, nota: f.nota.value.trim(), ...(novo ? { quem: local.aparelho } : {}) });
     const nif = f.dataset.nif;
     if (nif && !NIFS[nif] && f.loja.value) await guardar({ id: comDono('nif:' + nif, meu), t: 'nif', loja: f.loja.value });
-    fechar();
-    const r = resumo(mesDe(f.data.value), new Date(), meu ? 'pessoal' : 'familia');
+    const dados = { loja: f.loja.value, data: f.data.value, meu, ficheiro: fotoTalao }; fotoTalao = null;
+    if (novo && todos('item').some(i => i.feito)) folhaItens(dados); else fechar();
+    const r = resumo(mesDe(dados.data), new Date(), meu ? 'pessoal' : 'familia');
     if (meu) return avisar(r.valor == null || r.restam < 0 ? 'Compra pessoal guardada.' : `Compra pessoal guardada. Restam ${euro(r.restam)}.`);
     avisar(r.valor == null ? 'Compra guardada.' : r.restam < 0 ? `Compra guardada. Passaram o orçamento em ${euro(-r.restam)}.` : `Compra guardada. Restam ${euro(r.restam)}${r.pct >= .85 ? ': já gastaram ' + Math.round(r.pct * 100) + '%' : ''}.`);
   },
@@ -499,6 +636,15 @@ const formularios = {
     const antes = registos.get(id), novo = !antes || antes.x;
     await guardar({ id, t: 'pag', x: 0, conta: f.dataset.conta, nome: f.dataset.nome, venc: f.dataset.venc, valor: v, pago: f.pago.value, ...(novo ? { quem: local.aparelho, auto: 0 } : {}) });
     fechar(); avisar(novo ? 'Marcada como paga.' : 'Pagamento alterado.');
+  },
+  async precos(f) {
+    const l = [], fora = [], { loja, data, meu } = f.dataset;
+    for (const i of todos('item').filter(i => i.feito && f.elements[i.id])) {
+      const v = valor(f.elements[i.id].value), p = verOfertas(i).lojas[loja]?.melhor?.p;
+      if (v > 0) l.push({ id: comDono('preco:' + aleatorio(8), !!meu), t: 'preco', x: 0, nome: i.nome, chave: chave(i.nome), loja, data, preco: v, ...(p?.tam ? { tam: p.tam } : {}) });
+      fora.push({ id: i.id, t: 'item', x: 1 });
+    }
+    await guardarVarios([...l, ...fora]); fechar(); avisar(l.length ? `${l.length === 1 ? '1 preço guardado' : l.length + ' preços guardados'}.` : 'Lista atualizada.');
   },
   codigo: f => entrarCasa(f.c.value)
 };
@@ -546,14 +692,16 @@ function proporVersao(pedido) {
 
 if (Capacitor.isNativePlatform()) enviarCom((url, corpo) => http(url, { method: 'POST', body: corpo, headers: { 'Content-Type': 'text/plain', 'User-Agent': `Despensa/${__VERSAO__}${__REPO__ ? ` (+https://github.com/${__REPO__})` : ''}` } }));
 await iniciar();
-promos = (await ler('promos')) || {};
+leitura = (await ler('leitura')) || {};
+await abrirCatalogo();
 aoMudar(() => { fecharAutomaticas().catch(console.error); desenhar(); remarcar(); });
 ouvirEstado(s => { if (sinc !== s || aba === 'casa') { sinc = s; desenhar(); } });
 await fecharAutomaticas();
 desenhar();
+fotografar().then(() => desenhar()).catch(console.error);
 remarcar();
 ligar().catch(console.error);
-atualizarPromos().catch(console.error);
+atualizarPrecos().catch(console.error);
 verVersao().catch(() => {}); // ao arrancar
-document.addEventListener('visibilitychange', () => { if (document.hidden) desligar(); else { fecharAutomaticas().catch(console.error); desenhar(); remarcar(); ligar().catch(console.error); atualizarPromos().catch(console.error); verVersao().catch(() => {}); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { desligar(); } else { fecharAutomaticas().catch(console.error); desenhar(); remarcar(); ligar().catch(console.error); atualizarPrecos().catch(console.error); verVersao().catch(() => {}); } });
 addEventListener('online', () => ligar().catch(console.error));

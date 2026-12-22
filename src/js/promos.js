@@ -1,4 +1,4 @@
-// Leitura das promoções nas páginas públicas dos supermercados.
+// Leitura de produtos e preços nas páginas públicas dos supermercados.
 // Corre no telemóvel de cada pessoa: nada do que é lido é publicado.
 // Só usa páginas permitidas pelo robots.txt de cada site (verificado em dez. 2026).
 
@@ -23,6 +23,8 @@ export const LOJAS = {
     'https://www.aldi.pt/oportunidades-da-semana.html' ] }
 };
 
+import { tamanho, lerUnidade } from './medidas.js';
+
 const txt = el => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
 export const num = s => {
   if (typeof s === 'number') return s;
@@ -33,34 +35,43 @@ const json = s => { try { return JSON.parse(s); } catch { return null; } };
 const cent = n => Math.round(n * 100) / 100;
 const abs = (href, base) => { try { return new URL(href, base).href; } catch { return base; } };
 
-function promo(loja, o) {
-  if (!o.nome || !(o.preco > 0)) return null;
+function produto(loja, o) {
+  if (!o.nome || !(o.preco > 0) || !o.id) return null;
   const antes = o.antes > o.preco ? cent(o.antes) : null;
   const desc = antes ? Math.round((1 - o.preco / antes) * 100) : (o.desc || null);
-  return { id: loja + ':' + o.id, loja, nome: o.nome, marca: o.marca || '', emb: o.emb || '', preco: cent(o.preco), antes, desc, ate: o.ate || null, de: o.de || null, nota: o.nota || '', url: o.url };
+  // Tamanho pelo texto da embalagem; o preço por kg/litro do site corrige-o quando não bate certo.
+  let tam = o.aoKg ? { n: 1, v: 1, u: 'kg' } : tamanho(o.emb) || tamanho(o.nome);
+  const un = lerUnidade(o.porUnidade);
+  if (un && (!tam || (tam.u === un.u && Math.abs(o.preco / (tam.n * tam.v) / un.preco - 1) > 0.2))) tam = { n: 1, v: +(o.preco / un.preco).toPrecision(2), u: un.u };
+  const p = { id: loja + ':' + o.id, loja, nome: o.nome, marca: o.marca || '', emb: o.emb || '', preco: cent(o.preco), url: o.url };
+  if (tam) p.tam = tam;
+  for (const [k, v] of Object.entries({ antes, desc, ate: o.ate, de: o.de, nota: o.nota, semana: o.semana })) if (v) p[k] = v;
+  return p;
 }
+export const ePromo = p => !!(p.antes || p.desc || p.semana);
 
 const leitores = {
   continente(d, base) {
     return [...d.querySelectorAll('.product-tile[data-product-tile-impression]')].map(t => {
       const i = json(t.getAttribute('data-product-tile-impression'));
       const badge = t.querySelector('.ct-product-tile-badge--promotional');
-      if (!i || !badge) return null;
-      const alt = badge.querySelector('img')?.getAttribute('alt') || '';
+      if (!i) return null;
+      const alt = badge?.querySelector('img')?.getAttribute('alt') || '';
       const antes = num((alt.match(/(\d+[.,]\d\d)\s*€/) || [])[1]);
       const pct = num((alt.match(/(\d+)\s*%/) || txt(badge).match(/(\d+)\s*%/) || [])[1]);
       // "PVP Recomendado" não é o preço anterior da loja: a app diz isso ao lado do preço.
-      return promo('continente', { id: i.id, nome: i.name, marca: i.brand, preco: i.price, antes, desc: pct, nota: /recomendado/i.test(alt) ? 'face ao PVP recomendado' : '',
-        emb: txt(t.querySelector('.pwc-tile--quantity')), url: abs(t.querySelector('a[href*="/produto/"]')?.getAttribute('href'), base) });
+      return produto('continente', { id: i.id, nome: i.name, marca: i.brand, preco: i.price, antes, desc: pct, nota: /recomendado/i.test(alt) ? 'face ao PVP recomendado' : '',
+        emb: txt(t.querySelector('.pwc-tile--quantity')).replace(/^emb\.\s*/i, ''), aoKg: /€\s*\/\s*kg/i.test(txt(t.querySelector('.pwc-tile--price-primary'))), porUnidade: txt(t.querySelector('.pwc-tile--price-secondary')), url: abs(t.querySelector('a[href*="/produto/"]')?.getAttribute('href'), base) });
     });
   },
   pingodoce(d, base) {
     return [...d.querySelectorAll('.product-tile-pd')].map(t => {
       const i = json(t.getAttribute('data-gtm-info'))?.items?.[0];
       const antes = num(t.querySelector('.strike-through .value')?.getAttribute('content'));
-      if (!i || !antes) return null;
-      return promo('pingodoce', { id: i.item_id, nome: i.item_name, marca: i.item_brand, preco: num(t.querySelector('.sales .value')?.getAttribute('content')) ?? i.price, antes,
-        emb: txt(t.querySelector('.product-unit')), ate: dataAte(txt(t.querySelector('.promo-message'))),
+      if (!i) return null;
+      const unidade = txt(t.querySelector('.product-unit'));
+      return produto('pingodoce', { id: i.item_id, nome: i.item_name, marca: i.item_brand, preco: num(t.querySelector('.sales .value')?.getAttribute('content')) ?? i.price, antes,
+        emb: unidade.split('|')[0].trim(), porUnidade: unidade.split('|')[1], aoKg: /€\s*\/\s*kg/i.test(txt(t.querySelector('.prices-list') || t.querySelector('.product-price'))), ate: dataAte(txt(t.querySelector('.promo-message'))),
         url: abs(t.querySelector('a[href]')?.getAttribute('href'), base) });
     });
   },
@@ -69,12 +80,12 @@ const leitores = {
       const i = json(t.getAttribute('data-gtm-new'));
       const pct = num((txt(t.querySelector('[class*="auc-promo--discount"]')).match(/(\d+)\s*%/) || [])[1]);
       const desconto = num(i?.discount) || 0;
-      if (!i || (!desconto && !pct)) return null;
+      if (!i) return null;
       const cheio = num(i.price);
       const atual = num(json(t.getAttribute('data-gtm'))?.price) ?? cent(cheio - desconto);
       // Em artigos ao quilo os dois campos usam unidades diferentes; aí só mostramos a percentagem.
       const mesma = Math.abs(cheio - desconto - atual) < 0.02;
-      return promo('auchan', { id: i.item_id, nome: frase(i.item_name), marca: frase(i.item_brand || ''), preco: atual, antes: mesma ? cheio : null, desc: pct || Math.round(desconto / cheio * 100),
+      return produto('auchan', { id: i.item_id, nome: frase(i.item_name), marca: frase(i.item_brand || ''), preco: atual, antes: mesma ? cheio : null, desc: pct || (desconto ? Math.round(desconto / cheio * 100) : null), porUnidade: txt(t.querySelector('.auc-measures--price-per-unit')), aoKg: /\bKG$/i.test(i.item_name),
         url: abs(t.querySelector('a[href*=".html"]')?.getAttribute('href'), base) });
     });
   },
@@ -85,10 +96,10 @@ const leitores = {
       const base0 = { id: i.productId, nome: i.keyfacts?.title || i.fullTitle, marca: i.brand?.name || '', url: abs(i.canonicalUrl, base),
         de: diaUnix(i.storeStartDate), ate: diaUnix(i.storeEndDate) };
       const plus = i.lidlPlus?.[0];
-      if (plus?.price?.price) return promo('lidl', { ...base0, preco: plus.price.price, desc: num((String(plus.highlightText || '').match(/(\d+)\s*%/) || [])[1]), emb: plus.price.packaging?.text, nota: 'só com Lidl Plus' });
+      if (plus?.price?.price) return produto('lidl', { ...base0, preco: plus.price.price, desc: num((String(plus.highlightText || '').match(/(\d+)\s*%/) || [])[1]), emb: plus.price.packaging?.text, porUnidade: plus.price.basePrice?.text, nota: 'só com Lidl Plus' });
       const p = i.price;
-      if (!p?.discount?.showDiscount) return null;
-      return promo('lidl', { ...base0, preco: p.price, antes: p.oldPrice || p.discount.deletedPrice, desc: p.discount.percentageDiscount, emb: p.packaging?.text });
+      if (!p?.price) return null;
+      return produto('lidl', { ...base0, preco: p.price, ...(p.discount?.showDiscount ? { antes: p.oldPrice || p.discount.deletedPrice, desc: p.discount.percentageDiscount } : {}), emb: p.packaging?.text, porUnidade: p.basePrice?.text });
     });
   },
   aldi(d, base) {
@@ -98,8 +109,8 @@ const leitores = {
       const a = t.querySelector('a[href*="/produto-detalhe/"]');
       if (!a) return null;
       const antes = num(txt(t.querySelector('[data-testid="tag-cross-price"]')));
-      return promo('aldi', { id: (a.getAttribute('href').match(/-(\d+)\.html/) || [])[1], nome: txt(t.querySelector('[data-testid="product-name"]')), marca: txt(t.querySelector('[data-testid="brand-name"]')),
-        preco: num(txt(t.querySelector('[data-testid="tag-current-price-amount"]'))), antes, de, emb: txt(t.querySelector('[data-testid="tag-sales-unit"]')), url: abs(a.getAttribute('href'), base) });
+      return produto('aldi', { id: (a.getAttribute('href').match(/-(\d+)\.html/) || [])[1], nome: txt(t.querySelector('[data-testid="product-name"]')), marca: txt(t.querySelector('[data-testid="brand-name"]')),
+        preco: num(txt(t.querySelector('[data-testid="tag-current-price-amount"]'))), antes, de, semana: 1, emb: txt(t.querySelector('[data-testid="tag-sales-unit"]')), porUnidade: txt(t.querySelector('[data-testid="tag-base-price"]')), url: abs(a.getAttribute('href'), base) });
     });
   }
 };
@@ -123,21 +134,12 @@ export function lerPagina(loja, documento, base) {
   return [...vistos.values()];
 }
 
-const espera = ms => new Promise(r => setTimeout(r, ms));
-
-// obter(url) devolve o HTML. Uma página de cada vez, com pausa, para não sobrecarregar os sites.
-export async function recolher(loja, obter, avisar = () => {}, pausa = 1200) {
-  const todas = new Map();
-  let falhas = 0;
-  for (const url of LOJAS[loja].paginas) {
-    try {
-      const doc = new DOMParser().parseFromString(await obter(url), 'text/html');
-      for (const p of lerPagina(loja, doc, url)) if (!todas.has(p.id)) todas.set(p.id, p);
-    } catch { falhas++; }
-    avisar();
-    await espera(pausa);
-  }
-  return { promos: [...todas.values()], falhas, total: LOJAS[loja].paginas.length };
+// Tira o que não interessa antes de analisar: as páginas têm vários MB, quase tudo menus e desenhos.
+export function emagrecer(loja, h) {
+  h = h.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '');
+  if (loja === 'aldi') return h; // precisa dos títulos com as datas
+  const i = h.indexOf(loja === 'lidl' ? 'data-grid-data' : 'class="product-tile');
+  return i < 0 ? '' : h.slice(h.lastIndexOf('<', i));
 }
 
 export const emVigor = (p, hoje = diaLocal(new Date())) => !p.ate || p.ate >= hoje;

@@ -1,6 +1,12 @@
 name: Testar no Android
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      teste:
+        type: choice
+        options: [partilha, precos]
+        default: partilha
 
 permissions:
   contents: read
@@ -29,7 +35,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: adb install -r android/app/build/outputs/apk/debug/app-debug.apk && node tests/partilha-real.mjs
+          script: adb install -r android/app/build/outputs/apk/debug/app-debug.apk && node tests/${{ inputs.teste }}-real.mjs
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: ecra, path: ecra.png, if-no-files-found: ignore }
+        with: { name: ecra, path: 'ecra*.png', if-no-files-found: ignore }

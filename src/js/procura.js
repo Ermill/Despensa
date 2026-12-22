@@ -16,17 +16,30 @@ function singular(p) {
   return p.slice(0, -1);
 }
 
+const guardadas = new WeakMap();
+function chaves(p) {
+  let c = guardadas.get(p);
+  if (!c) { const nome = palavras(p.nome), marca = palavras(p.marca || ''); guardadas.set(p, c = { nome, marca, tudo: new Set([...nome, ...marca]) }); }
+  return c;
+}
 export function corresponde(pedido, promo) {
-  const q = palavras(pedido);
+  const q = Array.isArray(pedido) ? pedido : palavras(pedido);
   if (!q.length) return false;
-  const nome = palavras(promo.nome), marca = palavras(promo.marca || '');
-  const tudo = new Set([...nome, ...marca]);
+  const { nome, marca, tudo } = chaves(promo);
   if (!q.every(p => tudo.has(p))) return false;
   if (q.some(p => marca.includes(p))) return true;
   const i = nome.indexOf(q[0]);
   return i === 0 || (i > 0 && nome.slice(0, i).every(p => FORMATOS.has(p)));
 }
+export const contem = (q, p) => { const { tudo } = chaves(p); return q.every(x => { for (const y of tudo) if (y.startsWith(x)) return true; return false; }); };
 
-export function melhores(pedido, promos, n = 3) {
-  return promos.filter(p => corresponde(pedido, p)).sort((a, b) => a.preco - b.preco).slice(0, n);
+// Que categorias de um site devem ter este produto? Pontua os dois últimos troços do endereço.
+export function pontosCategoria(q, caminho) {
+  const t = decodeURIComponent(caminho).replace(/\.html$/, '').split('/').filter(Boolean).slice(-2).map(palavras);
+  const ult = t.at(-1) || [], pen = t.length > 1 ? t[0] : [];
+  let s = 0;
+  q.forEach((p, i) => { s += ult.includes(p) ? (i ? 2 : 3) : pen.includes(p) ? 1.5 : 0; });
+  if (!s || !(ult.includes(q[0]) || pen.includes(q[0]))) return 0;
+  // Palavras a mais no troço que acertou afastam: "leite condensado e de coco" não é "leite".
+  return s - 0.4 * (q.some(p => ult.includes(p)) ? ult : pen).filter(p => !q.includes(p)).length;
 }

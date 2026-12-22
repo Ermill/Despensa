@@ -66,6 +66,8 @@ async function reconhecer(ficheiro) {
   return (await (await ocr).recognize(c)).data.text;
 }
 
+export const lerSoTexto = reconhecer;
+
 export async function lerTalao(ficheiro, passo = () => {}) {
   passo('A procurar o código QR…');
   for (const t of await lerCodigos(ficheiro)) {

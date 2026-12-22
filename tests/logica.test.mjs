@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
 import { build } from 'esbuild';
-import { lerPagina, dataAte, emVigor, futura, LOJAS } from '../src/js/promos.js';
-import { corresponde, melhores } from '../src/js/procura.js';
+import { lerPagina as lerTudo, dataAte, emVigor, futura, LOJAS, ePromo, emagrecer } from '../src/js/promos.js';
+const lerPagina = (...a) => lerTudo(...a).filter(ePromo);
+import { corresponde, pontosCategoria, palavras } from '../src/js/procura.js';
 import { cifrar, decifrar, derivar, novoCodigo, codigoValido, impressao } from '../src/js/sinc.js';
 import { registos, orcamento, resumo, maisRecente } from '../src/js/estado.js';
 import { readFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ test('Continente: PVP recomendado e desconto imediato', () => {
   const p = lerPagina('continente', doc(t('1', 'Iogurte', 3.89, 'PVP Recomendado: 5,51€/un', 25) + t('2', 'Alface', 0.89, 'Desconto Imediato: 18%', 15) + t('3', 'Sal', 1)), 'https://www.continente.pt/');
   assert.equal(p.length, 2);
   assert.deepEqual([p[0].antes, p[0].desc, p[0].nota], [5.51, 29, 'face ao PVP recomendado']);
-  assert.deepEqual([p[1].antes, p[1].desc, p[1].nota], [null, 18, '']);
+  assert.deepEqual([p[1].antes, p[1].desc, p[1].nota], [undefined, 18, undefined]);
 });
 test('Pingo Doce: preço, preço anterior e validade', () => {
   const p = lerPagina('pingodoce', doc(`<div class="product-tile-pd" data-gtm-info="${at({ items: [{ item_id: '9', item_name: 'Papel Higiénico', item_brand: 'PD', price: 5.99 }] })}"><a href="/x.html"></a><span class="sales"><span class="value" content="5.99"></span></span><span class="strike-through"><span class="value" content="6.29"></span></span><span class="promo-message">Promoção até 27/12</span></div>`), 'https://www.pingodoce.pt/home');
@@ -29,7 +30,7 @@ test('Pingo Doce: preço, preço anterior e validade', () => {
 test('Auchan: artigo ao quilo não mostra preço anterior errado', () => {
   const t = (n, b, c) => `<div class="product-tile" data-gtm="${at({ price: c })}" data-gtm-new="${at(n)}">${b ? `<div class="auc-promo--discount--red">-${b}%</div>` : ''}<a href="/a/1.html"></a></div>`;
   const p = lerPagina('auchan', doc(t({ item_id: '1', item_name: 'CLEMENTINA KG', price: '0.40', discount: '0.04' }, 10, '1.79') + t({ item_id: '2', item_name: 'CHOCOLATE', price: '3.59', discount: '0.90' }, 0, '2.69') + t({ item_id: '3', item_name: 'SAL', price: '1', discount: '0' }, 0, '1')), 'https://www.auchan.pt/');
-  assert.deepEqual(p.map(x => [x.nome, x.preco, x.antes, x.desc]), [['Clementina kg', 1.79, null, 10], ['Chocolate', 2.69, 3.59, 25]]);
+  assert.deepEqual(p.map(x => [x.nome, x.preco, x.antes, x.desc]), [['Clementina kg', 1.79, undefined, 10], ['Chocolate', 2.69, 3.59, 25]]);
 });
 test('Lidl: datas e preço Lidl Plus', () => {
   const t = o => `<div data-grid-data="${at(o)}"></div>`;
@@ -56,7 +57,6 @@ test('ligação entre a lista e as promoções', () => {
   assert.ok(c('bacalhau', 'Lombos de Bacalhau')); assert.ok(c('café', 'Cápsulas de Café Sical')); assert.ok(c('ovo', 'Ovos do Solo Classe M/L'));
   assert.ok(c('laranjas', 'Laranja Nacional')); assert.ok(c('skip', 'Detergente Roupa', 'SKIP')); assert.ok(c('pães', 'Pão de Forma')); assert.ok(!c('pão', 'Pão-de-Ló'.replace('Pão', 'Bolo')));
   assert.ok(c('iogurtes gregos', 'Iogurte Grego Natural')); assert.ok(!c('arroz', 'Bolachas de Arroz')); assert.ok(!c('', 'x'));
-  assert.equal(melhores('leite', [{ nome: 'Leite A', preco: 2 }, { nome: 'Leite B', preco: 1 }], 1)[0].nome, 'Leite B');
 });
 
 const QR = 'A:500829993*B:999999990*C:PT*D:FS*E:N*F:20261222*G:FS 01/123*H:ABCD1234-123*I1:PT*I7:20.00*I8:4.60*N:4.60*O:24.60*Q:abcd*R:0000';
@@ -183,4 +183,49 @@ test('painel: evolução, média e categorias', () => {
   assert.deepEqual(evolucao('2027-02', 3).map(x => x.mes), ['2026-12', '2027-01', '2027-02']);
   assert.deepEqual([0, 45, 101, 850, 1000, 1001].map(escala), [100, 60, 200, 1000, 1000, 2000]);
   assert.deepEqual(['Renda da casa', 'EDP luz', 'Seguro do carro', 'Farmácia', 'xpto'].map(palpite), ['casa', 'servicos', 'transportes', 'saude', null]); assert.equal(categoria({ t: 'gasto' }), 'mercado');
+});
+
+import { tamanho, lerUnidade, dizer } from '../src/js/medidas.js';
+import { ofertas, melhorDe, plano, variacao, precosDoTalao, ultima, chave } from '../src/js/comparar.js';
+test('tamanhos e preço por unidade', () => {
+  assert.deepEqual(['6 x 1 lt', '1280 gr (8 un)', 'Pack 2x100 g', '12 Un ', 'PÃO DE LEITE 10UN 350G', '750ml', 'Cada emb. 38 g/41 g', 'kg - 1000 g', 'Bolo Rei'].map(s => dizer(tamanho(s))), ['6 × 1 L', '1,28 kg', '2 × 100 g', '12 un.', '350 g', '750 ml', '38 g', '1 kg', '']);
+  assert.deepEqual([lerUnidade('0,85€/lt'), lerUnidade(' 0,99 €/L'), lerUnidade('4.54 €/Kg'), lerUnidade('1 kg = 7,24'), lerUnidade('100 g = 1,42').preco.toFixed(2), lerUnidade('kg = 0.75')], [{ preco: .85, u: 'l' }, { preco: .99, u: 'l' }, { preco: 4.54, u: 'kg' }, { preco: 7.24, u: 'kg' }, '14.20', { preco: .75, u: 'kg' }]);
+});
+test('lê também os produtos sem promoção, com tamanho', () => {
+  const t = `<nav><svg><path/></svg></nav><div class="product-tile" data-product-tile-impression="${at({ id: '7', name: 'Banana', price: 1.19, brand: 'C' })}"><p class="pwc-tile--quantity">Quant. Mínima = 600 gr (3 un)</p><div class="pwc-tile--price-primary">1,19€/kg</div><div class="pwc-tile--price-secondary">0,24€/un</div></div>`;
+  const p = lerTudo('continente', doc(emagrecer('continente', '<header>x</header>' + t)), 'https://www.continente.pt/');
+  assert.equal(p.length, 1); assert.ok(!ePromo(p[0])); assert.deepEqual(p[0].tam, { n: 1, v: 1, u: 'kg' });
+});
+test('categorias certas para cada pedido', () => {
+  const cats = ['/supermercado/laticinios-e-ovos/leites/', '/supermercado/laticinios-e-ovos/leites/meio-gordo/', '/supermercado/mercearia/acucar-e-sobremesas/leite-condensado-e-leite-de-coco/', '/supermercado/laticinios-e-ovos/ovos/', '/supermercado/frutas-e-legumes/frutas/banana/'];
+  const m = n => cats.map(c => [c, pontosCategoria(palavras(n), c)]).filter(x => x[1] >= 1.5).sort((a, b) => b[1] - a[1])[0]?.[0];
+  assert.equal(m('leite'), cats[0]); assert.equal(m('leite meio gordo'), cats[1]); assert.equal(m('ovos'), cats[3]); assert.equal(m('bananas'), cats[4]); assert.equal(m('parafusos'), undefined);
+});
+const P = (loja, id, nome, preco, emb, o = {}) => ({ id: loja + ':' + id, loja, nome, marca: '', preco, tam: tamanho(emb), ...o });
+const lojasT = () => ({
+  continente: [P('continente', 1, 'Leite UHT Meio Gordo', 5.1, '6 x 1 L', { cat: '/x/leites/meio-gordo/' }), P('continente', 2, 'Leite Corporal', .5, '1 L', { cat: '/x/higiene/corpo/' }), P('continente', 3, 'Arroz Agulha', 1.3, '1 kg'), P('continente', 4, 'Ovos M', 2.4, '12 un')],
+  pingodoce: [P('pingodoce', 1, 'Leite Meio Gordo', .99, '1 L', { cat: '/p/leite/' }), P('pingodoce', 2, 'Arroz Agulha', .89, '1 kg', { antes: 1.2, desc: 26 }), P('pingodoce', 3, 'Arroz em Saquetas', .4, '125 g')],
+  lidl: [P('lidl', 1, 'Leite Gordo', .8, '1 L', { de: '2099-01-01' })]
+});
+test('mais barato com ou sem promoção, ao mesmo tamanho', () => {
+  const l = lojasT(), leite = melhorDe(ofertas({ nome: 'leite', q: 2 }, l)), arroz = melhorDe(ofertas({ nome: 'arroz' }, l));
+  assert.deepEqual([leite.p.id, leite.custo], ['continente:1', 1.7], 'pack de 6 a 0,85 €/L ganha a 0,99 €; leite corporal e preços futuros não contam');
+  assert.deepEqual([arroz.p.id, arroz.custo], ['pingodoce:2', .89]);
+  assert.equal(ofertas({ nome: 'leite', fix: { pingodoce: 'pingodoce:1' } }, l).lojas.pingodoce.melhor.fixo, true);
+});
+test('onde fica mais barata a lista toda', () => {
+  const p = plano([{ id: 'a', nome: 'leite' }, { id: 'b', nome: 'arroz' }, { id: 'c', nome: 'ovos' }, { id: 'd', nome: 'caviar' }], lojasT());
+  assert.deepEqual(p.lojas.map(l => [l.k, l.total, l.resto, l.tudo, l.tem]), [['pingodoce', 1.88, 2.4, 4.28, 2], ['continente', 4.55, 0, 4.55, 3]]);
+  assert.equal(p.dividido, 4.14); assert.deepEqual(p.sem.map(i => i.nome), ['caviar']); assert.deepEqual(Object.keys(p.grupos).sort(), ['continente', 'pingodoce']);
+});
+test('última compra e preço de agora', () => {
+  limpar([{ id: 'preco:1', t: 'preco', nome: 'Leite', chave: chave('leite'), loja: 'lidl', data: '2026-12-01', preco: .86, tam: tamanho('1 L') }, { id: 'preco:2', t: 'preco', nome: 'Leite', chave: 'leite', loja: 'lidl', data: '2026-11-01', preco: .5 }]);
+  const u = ultima({ nome: 'Leites' }); assert.equal(u.preco, .86);
+  assert.deepEqual(variacao(u, { preco: .89, tam: tamanho('1 L') }), { antes: .86, agora: .89, u: null, dif: .03 });
+  assert.deepEqual(variacao(u, { preco: 5.1, tam: tamanho('6 x 1 L') }), { antes: .86, agora: .85, u: 'l', dif: -.01 });
+  const s = exportar(); registos.clear(); const { novos } = importar(s); assert.equal(novos.length, 2); assert.deepEqual(novos.find(r => r.data === '2026-12-01').tam, { n: 1, v: 1, u: 'l' });
+});
+test('preços por produto no talão', () => {
+  const v = precosDoTalao('LTE MEIO GORDO 1L   0,89 A\nARROZ AGULHA CIG  1,25\nPAO FORMA 1,49\nTOTAL A PAGAR 3,63\nMULTIBANCO 3,63', [{ id: 'a', nome: 'arroz agulha' }, { id: 'p', nome: 'Pão de forma' }, { id: 'x', nome: 'detergente' }]);
+  assert.deepEqual(v, { a: 1.25, p: 1.49 });
 });

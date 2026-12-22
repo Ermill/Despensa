@@ -1,6 +1,8 @@
 // Exporta e importa compras, contas, pagamentos e orçamento num CSV que abre no Excel português.
 import { registos, todos, ePessoal, comDono } from './estado.js';
 import { CATEGORIAS } from './resumo.js';
+import { dizer, tamanho } from './medidas.js';
+import { palavras } from './procura.js';
 import { diaLocal } from './promos.js';
 
 const COLUNAS = ['Tipo', 'Data', 'Nome', 'Valor', 'Loja', 'Nota', 'Quem', 'Repete (meses)', 'Valor variável', 'Débito direto', 'Pago em', 'De quem é', 'Categoria', 'Id'];
@@ -18,6 +20,7 @@ export function exportar() {
     ...todos('gasto').map(g => ['Compra', g.data, '', n(g.total), LOJA[g.loja] || '', texto(g.nota), texto(quem(g)), '', '', '', '', g.id]),
     ...todos('pag').map(p => ['Pagamento', p.venc, texto(p.nome), n(p.valor), '', '', texto(quem(p)), '', '', p.auto ? 'Sim' : '', p.pago, p.id]),
     ...todos('conta').map(c => ['Conta', c.inicio, texto(c.nome), n(c.valor), '', '', '', String(c.cada || 0), c.variavel ? 'Sim' : '', c.auto ? 'Sim' : '', '', c.id]),
+    ...todos('preco').map(p => ['Preço', p.data, texto(p.nome), n(p.preco), LOJA[p.loja] || '', dizer(p.tam), '', '', '', '', '', p.id]),
     ...todos('orc').map(o => ['Orçamento', o.mes + '-01', '', n(o.valor), '', '', '', '', '', '', '', o.id])
   ].map(l => { const id = l.pop(); return [...l, ePessoal(id) ? 'Pessoal' : 'Família', CATEGORIAS[registos.get(id).cat] || '', id]; }).sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
   return '\ufeff' + [COLUNAS, ...l].map(x => x.map(celula).join(';')).join('\r\n') + '\r\n';
@@ -77,6 +80,7 @@ export function importar(s) {
       if (tipo === 'compra' && valor) r = { id: novoId('gasto'), t: 'gasto', data: dia, total: valor, loja: deLoja(v('Loja')), nota: t('Nota'), quemNome: t('Quem') };
       else if (tipo === 'conta' && t('Nome')) { const m = parseInt(v('Repete (meses)')) || 0; r = { id: novoId('conta'), t: 'conta', nome: t('Nome'), inicio: dia, valor, cada: [0, 1, 2, 3, 6, 12].includes(m) ? m : 0, variavel: sim('Valor variável'), auto: sim('Débito direto') }; }
       else if (tipo === 'pagamento' && t('Nome') && valor != null) { const p = novoId('pag'); r = { id: p, t: 'pag', conta: p.replace(/^eu:/, '').split(':').slice(1, -1).join(':'), nome: t('Nome'), venc: dia, valor, pago: data(v('Pago em')) || dia, auto: sim('Débito direto'), quemNome: t('Quem') }; }
+      else if (tipo === 'preco' && t('Nome') && valor > 0) { const tam = tamanho(v('Nota')); r = { id: novoId('preco'), t: 'preco', nome: t('Nome'), chave: palavras(t('Nome')).join(' '), loja: deLoja(v('Loja')), data: dia, preco: valor, ...(tam ? { tam } : {}) }; }
       else if (tipo === 'orcamento' && valor > 0) r = { id: comDono('orc:' + dia.slice(0, 7), meu), t: 'orc', mes: dia.slice(0, 7), valor };
     }
     if (!r) erradas++;
