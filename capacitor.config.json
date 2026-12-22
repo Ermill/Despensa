@@ -1,1 +1,15 @@
-{ "appId": "app.despensa.casa", "appName": "Despensa", "webDir": "www", "backgroundColor": "#eef1f0", "android": { "allowMixedContent": false } }
+{
+  "appId": "app.despensa.casa",
+  "appName": "Despensa",
+  "webDir": "www",
+  "backgroundColor": "#eef1f0",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_aviso",
+      "iconColor": "#0C5C4C"
+    }
+  }
+}

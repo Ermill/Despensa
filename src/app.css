@@ -76,6 +76,14 @@ label.rot { display: block; font-weight: 600; margin: 14px 0 6px; }
 .linha .v { font: 700 21px/1 var(--num); white-space: nowrap; }
 .vazio { text-align: center; padding: 34px 20px; } .vazio p { max-width: 34ch; margin: 6px auto 0; }
 
+.partes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 14px; background: var(--linha); border-radius: 10px; }
+.partes button { min-height: 44px; border: 0; border-radius: 7px; background: none; font-weight: 600; }
+.partes button[aria-pressed=true] { background: var(--papel); }
+.opcao { display: flex; gap: 12px; align-items: center; min-height: 48px; margin-top: 6px; }
+.opcao input { width: 22px; height: 22px; flex: none; accent-color: var(--verde); }
+.oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#menu button { position: relative; } #menu .ponto { position: absolute; top: 9px; left: calc(50% + 10px); width: 10px; height: 10px; border-radius: 5px; background: var(--perigo); border: 2px solid var(--papel); box-sizing: content-box; }
+
 #menu { position: fixed; inset: auto 0 0; background: var(--papel); border-top: 1px solid var(--linha); display: grid; grid-template-columns: 1fr 1fr 72px 1fr 1fr; padding: 0 6px max(env(safe-area-inset-bottom), var(--safe-area-inset-bottom, 0px)); z-index: 5; }
 #menu button { border: 0; background: none; min-height: 62px; font-size: 13px; font-weight: 600; color: var(--suave); display: grid; justify-items: center; align-content: center; gap: 3px; }
 #menu button[aria-current=page] { color: var(--verde); }

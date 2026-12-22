@@ -1,10 +1,15 @@
 import { CapacitorHttp, Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import qrcode from 'qrcode-generator';
-import { iniciar, local, guardarLocal, registos, todos, guardar, apagar, aoMudar, resumo, orcamento, ler, gravar } from './estado.js';
+import { iniciar, local, guardarLocal, registos, todos, guardar, guardarVarios, apagar, aoMudar, resumo, orcamento, ler, gravar } from './estado.js';
 import { LOJAS, recolher, emVigor, futura, diaLocal, num } from './promos.js';
 import { melhores, palavras } from './procura.js';
 import { ligar, desligar, novoCodigo, codigoValido, ouvirEstado } from './sinc.js';
 import { lerTalao, lerCodigos, NIFS } from './talao.js';
+import { REPETE, resumoContas, emAtraso, idPag, fecharAutomaticas, avisos } from './contas.js';
+import { exportar, importar, abrirTexto, dinheiro } from './csv.js';
 import { pedido, lojasPerto, posicaoAtual } from './perto.js';
 
 const $ = s => document.querySelector(s);
@@ -17,7 +22,7 @@ const dia = d => new Date(d + 'T12:00').toLocaleDateString('pt-PT', { day: 'nume
 const urlOk = u => /^https:\/\//.test(u || '') ? u : '';
 const etiquetaLoja = k => LOJAS[k] ? `<span class="loja" style="--c:${LOJAS[k].cor}">${LOJAS[k].nome}</span>` : '<span class="suave peq">Outra loja</span>';
 
-let aba = 'lista', mes = mesDe(hoje()), promos = {}, filtro = '', busca = '', aLer = null, sinc = 'fora', nova = null;
+let aba = 'lista', parte = 'compras', mes = mesDe(hoje()), promos = {}, filtro = '', busca = '', aLer = null, sinc = 'fora', nova = null;
 
 const icones = {
   lista: '<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
@@ -127,14 +132,16 @@ const ecras = {
     const cls = r.valor && r.pct > 1 ? 'passou' : r.pct >= .85 ? 'quase' : '';
     const porLoja = {};
     for (const g of r.gastos) porLoja[g.loja || ''] = (porLoja[g.loja || ''] || 0) + g.total;
-    return `<div class="topo"><button class="bt" data-a="mes" data-id="-1" aria-label="Mês anterior">‹</button><h1>${nomeMes(mes)}</h1><button class="bt" data-a="mes" data-id="1" aria-label="Mês seguinte">›</button></div>
-      <div class="papel"><p class="suave">${r.valor == null ? 'Gasto neste mês' : r.restam < 0 ? 'Acima do orçamento' : 'Ainda disponível'}</p>
+    const topo = `<div class="topo"><button class="bt" data-a="mes" data-id="-1" aria-label="Mês anterior">‹</button><h1>${nomeMes(mes)}</h1><button class="bt" data-a="mes" data-id="1" aria-label="Mês seguinte">›</button></div>
+      <div class="partes"><button aria-pressed="${parte === 'compras'}" data-a="parte" data-id="compras">Compras</button><button aria-pressed="${parte === 'contas'}" data-a="parte" data-id="contas">Contas</button></div>`;
+    if (parte === 'contas') return topo + ecraContas(r.total);
+    return topo + `<div class="papel"><p class="suave">${r.valor == null ? 'Gasto neste mês' : r.restam < 0 ? 'Acima do orçamento' : 'Ainda disponível'}</p>
         <p class="grande ${r.restam < 0 ? 'passou-txt' : ''}">${euro(r.valor == null ? r.total : Math.abs(r.restam))}</p>
         ${r.valor != null ? `<div class="barra ${cls}" role="img" aria-label="${Math.round(r.pct * 100)}% do orçamento gasto"><i style="width:${Math.max(0, Math.min(100, r.pct * 100))}%"></i></div>
         <p>Gastaste ${euro(r.total)} de ${euro(r.valor)}.${r.porDia ? ` Dá cerca de ${euro(r.porDia)} por dia até ao fim do mês.` : ''}</p>` : ''}
         <button class="liga" data-a="orcamento">${r.valor == null ? 'Definir o orçamento mensal' : 'Mudar o orçamento'}</button></div>
       <h2>Compras</h2>
-      ${r.gastos.length ? `<ul class="lista">${r.gastos.sort((a, b) => b.data.localeCompare(a.data) || b.u - a.u).map(g => `<li><button class="linha" data-a="gasto" data-id="${esc(g.id)}"><span>${etiquetaLoja(g.loja)}<br><span class="suave peq">${dia(g.data)}${g.quem && registos.get('pessoa:' + g.quem)?.nome ? ' · ' + esc(registos.get('pessoa:' + g.quem).nome) : ''}${g.nota ? ' · ' + esc(g.nota) : ''}</span></span><span class="v">${euro(g.total)}</span></button></li>`).join('')}</ul>`
+      ${r.gastos.length ? `<ul class="lista">${r.gastos.sort((a, b) => b.data.localeCompare(a.data) || b.u - a.u).map(g => `<li><button class="linha" data-a="gasto" data-id="${esc(g.id)}"><span>${etiquetaLoja(g.loja)}<br><span class="suave peq">${dia(g.data)}${nomeDe(g) ? ' · ' + esc(nomeDe(g)) : ''}${g.nota ? ' · ' + esc(g.nota) : ''}</span></span><span class="v">${euro(g.total)}</span></button></li>`).join('')}</ul>`
         : '<div class="papel vazio"><h3>Sem compras neste mês</h3><p class="suave">Fotografa um talão com o botão amarelo ou escreve o valor à mão.</p></div>'}
       <button class="liga" data-a="gasto">Escrever uma compra à mão</button>
       ${Object.keys(porLoja).length > 1 ? `<h2>Por loja</h2><ul class="lista">${Object.entries(porLoja).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<li class="linha">${etiquetaLoja(k)}<span class="v">${euro(v)}</span></li>`).join('')}</ul>` : ''}`;
@@ -155,12 +162,41 @@ const ecras = {
         <div class="pilha"><button class="bt" data-a="perto">Encontrar lojas perto de mim</button></div>
         <p class="suave peq" style="margin-top:10px">A tua localização fica neste telemóvel. A pesquisa no OpenStreetMap leva só a zona aproximada (cerca de 1 km).</p></div>
       ${local.perto?.length ? `<h2>Mais perto de ti</h2><ul class="lista">${local.perto.slice(0, 12).map(l => `<li class="linha"><span>${etiquetaLoja(l.loja)}<br><span class="suave peq">${esc(l.rua || l.nome)}</span></span><span class="v">${l.km.toLocaleString('pt-PT', { maximumFractionDigits: 1 })} km</span></li>`).join('')}</ul><p class="suave peq" style="margin-top:8px">Lojas: © colaboradores do OpenStreetMap</p>` : ''}
+      <h2>Cópia dos gastos</h2>
+      <div class="papel"><p>Um ficheiro CSV com as compras, as contas e o orçamento. Abre no Excel e serve para repor os dados noutro telemóvel.</p>
+        <div class="pilha"><button class="bt" data-a="exportar">Exportar CSV</button><button class="bt" data-a="importar">Importar CSV</button></div></div>
       <h2>Definições</h2>
-      <div class="papel"><label style="display:flex;gap:12px;align-items:center;min-height:44px"><input type="checkbox" id="wifi" ${local.soWifi ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--verde)"><span>Ler promoções sozinho só com Wi‑Fi</span></label></div>
+      <div class="papel"><label class="rot" for="aviso-dias" style="margin-top:0">Avisar das contas</label><select class="campo" id="aviso-dias">${[[0, 'Só no próprio dia'], [1, '1 dia antes e no próprio dia'], [3, '3 dias antes e no próprio dia'], [5, '5 dias antes e no próprio dia'], [7, '7 dias antes e no próprio dia'], [-1, 'Não avisar']].map(([v, n]) => `<option value="${v}" ${local.avisoDias === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        ${semAvisos ? '<p class="peq passou-txt" style="margin-top:8px">O Android está a bloquear os avisos desta app. Autoriza-os nas definições do telemóvel.</p>' : ''}
+        <div style="height:10px"></div><label style="display:flex;gap:12px;align-items:center;min-height:44px"><input type="checkbox" id="wifi" ${local.soWifi ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--verde)"><span>Ler promoções sozinho só com Wi‑Fi</span></label></div>
       <p class="suave peq" style="margin-top:14px">Versão ${__VERSAO__}. Não é uma app oficial de nenhum supermercado.</p>
       ${nova ? `<button class="bt forte cheio" style="margin-top:10px" data-a="abrir" data-id="${esc(nova.url)}">Descarregar a versão ${esc(nova.v)}</button>` : ''}`;
   }
 };
+const nomeDe = r => (r.quem && registos.get('pessoa:' + r.quem)?.nome) || r.quemNome || '';
+const quanto = l => l.valor == null ? '<span class="suave peq">Sem valor</span>' : `<span class="v">${!l.pag && l.conta?.variavel ? '≈ ' : ''}${euro(l.valor)}</span>`;
+function linhaConta(l) {
+  const sub = l.pag ? [l.auto ? 'Débito direto' : 'Paga', dia(l.pag.pago), nomeDe(l.pag)] : [l.auto ? 'Débito direto a' : l.venc < hoje() ? 'Prazo passou a' : l.venc === hoje() ? 'Paga até hoje' : 'Até', l.venc === hoje() && !l.auto ? '' : dia(l.venc)];
+  return `<li><button class="linha" data-a="pagar" data-id="${esc(l.conta?.id || l.pag?.id)}|${l.mes}"><span style="min-width:0;overflow-wrap:anywhere">${esc(l.nome)}<br><span class="peq ${!l.pag && !l.auto && l.venc < hoje() ? 'passou-txt' : 'suave'}">${l.pag ? sub.filter(Boolean).map(esc).join(' · ') : sub.filter(Boolean).join(' ')}</span></span>${quanto(l)}</button></li>`;
+}
+function ecraContas(compras) {
+  const r = resumoContas(mes), esteMes = mes === mesDe(hoje());
+  const atraso = esteMes ? emAtraso() : [];
+  const chaves = new Set(atraso.map(l => l.conta.id + l.mes));
+  const falta = r.falta.filter(l => !chaves.has(l.conta.id + l.mes));
+  const deAntes = atraso.filter(l => l.mes !== mes).reduce((s, l) => s + (l.valor || 0), 0);
+  const total = r.porPagar + deAntes, fixas = todos('conta').sort((a, b) => a.nome.localeCompare(b.nome));
+  const lista = l => `<ul class="lista">${l.map(linhaConta).join('')}</ul>`;
+  return `<div class="papel"><p class="suave">Falta pagar</p><p class="grande">${euro(total)}</p>
+      <p style="margin-top:10px">${!r.pagas.length ? 'Ainda não há contas pagas.' : `Já ${r.pagas.length === 1 ? 'foi paga 1 conta' : `foram pagas ${r.pagas.length} contas`}: ${euro(r.pago)}.`}${r.semValor ? ` ${r.semValor === 1 ? 'Uma conta ainda não tem' : r.semValor + ' contas ainda não têm'} valor.` : ''}</p>
+      <p class="suave peq" style="margin-top:6px">Total da casa neste mês, com as compras: ${euro(r.pago + total + compras)}</p></div>
+    <div class="pilha"><button class="bt forte" data-a="conta">Adicionar conta ou despesa</button></div>
+    ${atraso.length ? `<h2>Em atraso</h2>${lista(atraso)}` : ''}
+    ${falta.length ? `<h2>Por pagar</h2>${lista(falta)}` : ''}
+    ${r.pagas.length ? `<h2>Pagas</h2>${lista(r.pagas)}` : ''}
+    ${!r.linhas.length && !atraso.length ? `<div class="papel vazio" style="margin-top:16px"><h3>Sem contas neste mês</h3><p class="suave">Junta a renda, a luz ou a internet e a app avisa-te antes do prazo.</p></div>` : ''}
+    ${fixas.some(c => c.cada) ? `<h2>Contas que se repetem</h2><ul class="lista">${fixas.filter(c => c.cada).map(c => `<li><button class="linha" data-a="conta" data-id="${esc(c.id)}"><span style="min-width:0;overflow-wrap:anywhere">${esc(c.nome)}<br><span class="suave peq">${REPETE[c.cada]}, dia ${+c.inicio.slice(8)}${c.auto ? ' · Débito direto' : ''}</span></span><span class="suave peq">Editar</span></button></li>`).join('')}</ul>` : ''}`;
+}
 const estadoSinc = () => local.casa ? `<span class="suave peq">${{ ok: 'Partilhada', erro: 'Sem ligação', 'a ligar': 'A atualizar…' }[sinc] || ''}</span>` : '';
 
 function oferta(p) {
@@ -174,10 +210,11 @@ function desenhar(topo) {
   const f = document.activeElement, id = f?.id, dentro = $('#ecra').contains(f);
   // Não apaga o que a pessoa está a escrever quando chega uma alteração do outro telemóvel.
   const texto = dentro && f.name === 'nome' ? f.value : null;
-  if (dentro && ['meu-nome', 'raio', 'busca'].includes(id)) return;
+  if (dentro && ['meu-nome', 'raio', 'busca', 'aviso-dias'].includes(id)) return;
   $('#ecra').innerHTML = ecras[aba]();
+  const alerta = emAtraso().length || resumoContas(mesDe(hoje())).falta.some(l => !l.auto && l.venc === hoje());
   $('#menu').innerHTML = [['lista', 'Lista'], ['promos', 'Promoções'], ['talao', 'Talão'], ['gastos', 'Orçamento'], ['casa', 'Casa']]
-    .map(([k, n]) => k === 'talao' ? `<button class="talao" data-a="talao">${icone(k)}${n}</button>` : `<button data-aba="${k}" ${aba === k ? 'aria-current="page"' : ''}>${icone(k)}${n}</button>`).join('');
+    .map(([k, n]) => k === 'talao' ? `<button class="talao" data-a="talao">${icone(k)}${n}</button>` : `<button data-aba="${k}" ${aba === k ? 'aria-current="page"' : ''}>${icone(k)}${n}${k === 'gastos' && alerta ? '<i class="ponto"><span class="oculto">Há contas por pagar</span></i>' : ''}</button>`).join('');
   if (texto !== null) { const i = $('.juntar input'); if (i) { i.value = texto; i.focus(); } }
   if (topo) scrollTo(0, 0);
 }
@@ -219,6 +256,76 @@ async function entrarCasa(codigo) {
   fechar(); desenhar(); await ligar(); avisar('Telemóvel ligado à casa.');
 }
 
+function folhaConta(c = {}) {
+  const nova = !c.id;
+  abrirFolha(nova ? 'Adicionar conta ou despesa' : 'Editar conta', `<form data-f="conta" data-id="${esc(c.id || '')}">
+    <label class="rot" for="c-nome">Nome</label><input class="campo" id="c-nome" name="nome" required maxlength="60" autocomplete="off" placeholder="Luz, renda, oficina…" value="${esc(c.nome || '')}">
+    <div class="dois"><div><label class="rot" for="c-valor">Valor</label><input class="campo" id="c-valor" name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${c.valor != null ? c.valor.toFixed(2).replace('.', ',') : ''}"></div>
+    <div><label class="rot" for="c-data">Data limite</label><input class="campo" id="c-data" name="inicio" type="date" required value="${c.inicio || hoje()}"></div></div>
+    <p class="suave peq" style="margin-top:6px">Se ainda não sabes o valor, deixa em branco.</p>
+    <button type="button" class="liga" data-a="foto-fatura">Ler o valor de uma fotografia da fatura</button>
+    <label class="rot" for="c-cada" style="margin-top:4px">Repete-se</label><select class="campo" id="c-cada" name="cada">${Object.entries(REPETE).map(([k, n]) => `<option value="${k}" ${+k === (c.cada ?? 0) ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <label class="opcao"><input type="checkbox" name="variavel" ${c.variavel ? 'checked' : ''}><span>O valor muda de cada vez, como a luz ou a água</span></label>
+    <label class="opcao"><input type="checkbox" name="auto" ${c.auto ? 'checked' : ''}><span>É débito direto: conta como paga no dia, sem aviso</span></label>
+    ${nova ? '<label class="opcao"><input type="checkbox" name="paga"><span>Já está paga</span></label>' : ''}
+    <div class="pilha"><button class="bt forte">Guardar</button>${nova ? '' : `<button type="button" class="bt perigo" data-a="apagar-conta" data-id="${esc(c.id)}">Apagar conta</button>`}</div></form>`);
+}
+function folhaPagar(chave) {
+  const corte = chave.lastIndexOf('|'), id = chave.slice(0, corte), m = chave.slice(corte + 1);
+  const l = [...resumoContas(m).linhas, ...emAtraso()].find(l => l.mes === m && (l.conta?.id === id || l.pag?.id === id));
+  if (!l) return;
+  const ativa = l.conta && !l.conta.x;
+  abrirFolha(l.nome, `<p class="suave">${l.auto ? 'Débito direto a' : 'Data limite:'} ${dia(l.venc)}${l.pag && nomeDe(l.pag) ? ' · Paga por ' + esc(nomeDe(l.pag)) : ''}</p>
+    <form data-f="pagar" data-id="${esc(l.pag?.id || idPag(l.conta, m))}" data-conta="${esc(l.conta?.id || l.pag.conta)}" data-nome="${esc(l.nome)}" data-venc="${l.venc}">
+    <div class="dois"><div><label class="rot" for="p-valor">Valor pago</label><input class="campo" id="p-valor" name="valor" inputmode="decimal" required autocomplete="off" placeholder="0,00" value="${l.valor != null ? l.valor.toFixed(2).replace('.', ',') : ''}"></div>
+    <div><label class="rot" for="p-data">Paga em</label><input class="campo" id="p-data" name="pago" type="date" required max="${hoje()}" value="${l.pag?.pago || hoje()}"></div></div>
+    ${!l.pag && l.conta?.variavel && l.valor != null ? '<p class="suave peq" style="margin-top:6px">É o último valor conhecido. Corrige com o da fatura.</p>' : ''}
+    <button type="button" class="liga" data-a="foto-fatura">Ler o valor de uma fotografia da fatura</button>
+    <div class="pilha"><button class="bt forte">${l.pag ? 'Guardar' : 'Marcar como paga'}</button>
+    ${l.pag ? `<button type="button" class="bt perigo" data-a="anular" data-id="${esc(l.pag.id)}">Anular pagamento</button>` : ''}
+    ${ativa ? `<button type="button" class="bt" data-a="conta" data-id="${esc(l.conta.id)}">Editar conta</button>` : ''}</div></form>`);
+}
+
+// ---------- Avisos e cópia ----------
+let semAvisos = false, tMarcar;
+async function marcarAvisos(pedir) {
+  if (!Capacitor.isNativePlatform()) return;
+  let p = await LocalNotifications.checkPermissions();
+  if (pedir && p.display !== 'granted' && p.display !== 'denied') p = await LocalNotifications.requestPermissions();
+  semAvisos = p.display === 'denied' && local.avisoDias >= 0;
+  const antigos = (await LocalNotifications.getPending()).notifications;
+  if (antigos.length) await LocalNotifications.cancel({ notifications: antigos.map(n => ({ id: n.id })) });
+  if (p.display !== 'granted' || local.avisoDias < 0) return;
+  await LocalNotifications.createChannel({ id: 'contas', name: 'Contas para pagar', importance: 4 });
+  const l = avisos(local.avisoDias);
+  // Hora aproximada: não pede ao Android a permissão especial de alarmes exatos.
+  if (l.length) await LocalNotifications.schedule({ notifications: l.map((a, i) => ({ id: i + 1, title: a.titulo, body: a.texto, channelId: 'contas', isExactNotification: false, schedule: { at: a.quando, allowWhileIdle: true } })) });
+}
+const remarcar = () => { clearTimeout(tMarcar); tMarcar = setTimeout(() => marcarAvisos().catch(console.error), 1500); };
+
+async function exportarCSV() {
+  const nome = `despensa-${hoje()}.csv`, dados = exportar();
+  if (Capacitor.isNativePlatform()) {
+    const { uri } = await Filesystem.writeFile({ path: nome, data: dados, directory: Directory.Cache, encoding: Encoding.UTF8 });
+    try { await Share.share({ title: nome, files: [uri], dialogTitle: 'Guardar os gastos' }); } catch (e) { if (!/cancel/i.test(e?.message || '')) throw e; }
+    return;
+  }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([dados], { type: 'text/csv' })), download: nome });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+let porImportar = [];
+$('#ficheiro').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  let r;
+  try { r = importar(abrirTexto(await f.arrayBuffer())); } catch { return avisar('Este ficheiro não é um CSV da Despensa.'); }
+  porImportar = r.novos;
+  const conta = (n, um, varios) => n === 1 ? '1 ' + um : n + ' ' + varios;
+  abrirFolha('Importar CSV', `<p>${r.novos.length ? `Há <strong>${conta(r.novos.length, 'registo novo', 'registos novos')}</strong> para juntar.` : 'Não há nada novo para juntar.'}${r.iguais ? ` ${conta(r.iguais, 'já existe e fica', 'já existem e ficam')} como está${r.iguais > 1 ? 'o' : ''}.` : ''}</p>
+    ${r.erradas ? `<p class="passou-txt" style="margin-top:8px">${conta(r.erradas, 'linha não foi percebida e fica', 'linhas não foram percebidas e ficam')} de fora.</p>` : ''}
+    ${local.casa && r.novos.length ? '<p class="suave peq" style="margin-top:8px">Vão aparecer também no outro telemóvel.</p>' : ''}
+    <div class="pilha">${r.novos.length ? '<button class="bt forte" data-a="importar-ja">Juntar</button>' : ''}<button class="bt" data-a="fechar">${r.novos.length ? 'Cancelar' : 'Fechar'}</button></div>`);
+};
+
 let modoFoto = 'talao';
 const escolherFoto = (modo, origem) => { modoFoto = modo; $(origem).value = ''; $(origem).click(); };
 async function tratarFoto(ficheiro) {
@@ -226,6 +333,16 @@ async function tratarFoto(ficheiro) {
   if (modoFoto === 'casa') {
     const c = (await lerCodigos(ficheiro).catch(() => [])).find(codigoValido);
     return c ? entrarCasa(c) : avisar('Não encontrei o código na fotografia. Tenta mais perto e sem reflexos.');
+  }
+  if (modoFoto === 'fatura') {
+    // Preenche só o valor no formulário que já está aberto.
+    const campo = folha.querySelector('[name=valor]'); if (!campo) return;
+    avisar('A ler a fatura…');
+    const r = await lerTalao(ficheiro).catch(() => ({}));
+    if (!campo.isConnected) return;
+    if (!r.total || r.total < 0) return avisar('Não encontrei o valor. Escreve-o à mão.');
+    campo.value = r.total.toFixed(2).replace('.', ',');
+    return avisar(r.modo === 'qr' ? 'Valor lido do código QR. Confirma a data limite.' : 'Valor lido do texto. Confirma antes de guardar.');
   }
   abrirFolha('A ler o talão', '<p id="passo" role="status">A abrir a fotografia…</p>');
   let r;
@@ -277,6 +394,15 @@ const acoes = {
       <div class="pilha"><button class="bt forte" data-a="camara">Tirar fotografia</button><button class="bt" data-a="galeria">Escolher da galeria</button><button class="bt" data-a="gasto">Escrever à mão</button></div>`);
   },
   camara: () => escolherFoto('talao', '#camara'), galeria: () => escolherFoto('talao', '#galeria'),
+  parte: id => { parte = id; desenhar(); },
+  conta: id => folhaConta(id ? registos.get(id) : {}),
+  pagar: folhaPagar,
+  'foto-fatura': () => escolherFoto('fatura', '#galeria'),
+  anular: async id => { await apagar(id); fechar(); avisar('Pagamento anulado.'); },
+  'apagar-conta': id => abrirFolha('Apagar esta conta?', `<p>Deixa de aparecer nos próximos meses. Os pagamentos já registados ficam no histórico.</p><div class="pilha"><button class="bt perigo" data-a="apagar" data-id="${esc(id)}">Apagar conta</button><button class="bt" data-a="fechar">Cancelar</button></div>`),
+  exportar: () => exportarCSV().catch(e => { console.error(e); avisar('Não consegui criar o ficheiro.'); }),
+  importar: () => { $('#ficheiro').value = ''; $('#ficheiro').click(); },
+  'importar-ja': async () => { const l = porImportar; porImportar = []; await guardarVarios(l); fechar(); avisar(l.length === 1 ? '1 registo junto.' : l.length + ' registos juntos.'); },
   async 'criar-casa'() { local.casa = novoCodigo(); local.sinc = null; await guardarLocal(); if (local.nome) await guardar({ id: 'pessoa:' + local.aparelho, t: 'pessoa', nome: local.nome }); desenhar(); folhaCodigo(); ligar(); },
   'mostrar-codigo': folhaCodigo,
   entrar: () => abrirFolha('Entrar numa casa', `<div class="pilha"><button class="bt forte" data-a="foto-casa">Fotografar o código</button></div><form data-f="codigo"><label class="rot" for="c">Ou cola o código</label><input class="campo" id="c" name="c" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="pilha"><button class="bt">Entrar</button></div></form>
@@ -316,10 +442,27 @@ const formularios = {
     const r = resumo(mesDe(f.data.value));
     avisar(r.valor == null ? 'Compra guardada.' : r.restam < 0 ? `Compra guardada. Passaram o orçamento em ${euro(-r.restam)}.` : `Compra guardada. Restam ${euro(r.restam)}${r.pct >= .85 ? ': já gastaram ' + Math.round(r.pct * 100) + '%' : ''}.`);
   },
+  async conta(f, id) {
+    const nome = f.nome.value.trim(), bruto = f.valor.value.trim(), v = bruto ? dinheiro(bruto) : null;
+    if (!nome) return;
+    if (bruto && !(v > 0)) return avisar('Esse valor não é válido. Escreve, por exemplo, 45,90.');
+    if (f.paga?.checked && v == null) return avisar('Para marcar como paga, escreve o valor.');
+    if (f.auto.checked && v == null) return avisar('Num débito direto, escreve pelo menos o valor habitual.');
+    const c = await guardar({ ...(id ? { id } : {}), t: 'conta', nome, valor: v, inicio: f.inicio.value, cada: +f.cada.value, variavel: f.variavel.checked ? 1 : 0, auto: f.auto.checked ? 1 : 0 });
+    if (f.paga?.checked) { const m = mesDe(c.inicio); await guardar({ id: idPag(c, m), t: 'pag', x: 0, conta: c.id, nome, venc: c.inicio, valor: v, pago: c.inicio < hoje() ? c.inicio : hoje(), quem: local.aparelho }); }
+    if (!id) mes = mesDe(c.inicio);
+    fechar(); desenhar(); avisar(id ? 'Conta alterada.' : 'Conta guardada.');
+    marcarAvisos(!c.auto && !f.paga?.checked).catch(console.error);
+  },
+  async pagar(f, id) {
+    const v = dinheiro(f.valor.value); if (!(v > 0)) return avisar('Escreve o valor pago.');
+    const antes = registos.get(id), novo = !antes || antes.x;
+    await guardar({ id, t: 'pag', x: 0, conta: f.dataset.conta, nome: f.dataset.nome, venc: f.dataset.venc, valor: v, pago: f.pago.value, ...(novo ? { quem: local.aparelho, auto: 0 } : {}) });
+    fechar(); avisar(novo ? 'Marcada como paga.' : 'Pagamento alterado.');
+  },
   codigo: f => entrarCasa(f.c.value)
 };
-// Aceita "1.234,56", "1234,56" e "1234.56"
-function valor(s) { s = s.replace(/[€\s]/g, ''); if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); return /^-?\d+(\.\d{1,2})?$/.test(s) ? parseFloat(s) : 0; }
+const valor = s => dinheiro(s) || 0;
 document.addEventListener('submit', e => { e.preventDefault(); formularios[e.target.dataset.f]?.(e.target, e.target.dataset.id); });
 document.addEventListener('input', e => {
   if (e.target.id !== 'busca') return;
@@ -329,6 +472,7 @@ document.addEventListener('change', async e => {
   const { id, value, checked } = e.target;
   if (id === 'meu-nome') { local.nome = value.trim(); await guardarLocal(); await guardar({ id: 'pessoa:' + local.aparelho, t: 'pessoa', nome: local.nome || 'Sem nome' }); }
   if (id === 'raio') { local.raio = +value; await guardarLocal(); }
+  if (id === 'aviso-dias') { local.avisoDias = +value; await guardarLocal(); marcarAvisos(local.avisoDias >= 0).catch(console.error); }
   if (id === 'wifi') { local.soWifi = checked; await guardarLocal(); }
 });
 
@@ -341,11 +485,13 @@ async function verVersao() {
 
 await iniciar();
 promos = (await ler('promos')) || {};
-aoMudar(() => desenhar());
+aoMudar(() => { fecharAutomaticas().catch(console.error); desenhar(); remarcar(); });
 ouvirEstado(s => { if (sinc !== s) { sinc = s; desenhar(); } });
+await fecharAutomaticas();
 desenhar();
+remarcar();
 ligar().catch(console.error);
 atualizarPromos().catch(console.error);
 verVersao().catch(() => {});
-document.addEventListener('visibilitychange', () => { if (document.hidden) desligar(); else { desenhar(); ligar().catch(console.error); atualizarPromos().catch(console.error); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) desligar(); else { fecharAutomaticas().catch(console.error); desenhar(); remarcar(); ligar().catch(console.error); atualizarPromos().catch(console.error); } });
 addEventListener('online', () => ligar().catch(console.error));

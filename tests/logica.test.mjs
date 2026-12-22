@@ -103,3 +103,53 @@ test('lojas perto, com posição aproximada no pedido', () => {
   const l = lojasPerto({ elements: [{ lat: 38.72, lon: -9.14, tags: { name: 'Lidl' } }, { center: { lat: 38.713, lon: -9.14 }, tags: { brand: 'Continente Bom Dia' } }, { lat: 38.71, lon: -9.14, tags: { name: 'Mercearia Zé' } }, { lat: 39.5, lon: -9.1, tags: { name: 'ALDI' } }] }, pos, 5);
   assert.deepEqual(l.map(x => x.loja), ['continente', 'lidl']);
 });
+
+import { vencimento, emAtraso, resumoContas, fecharAutomaticas, avisos, idPag, sugestao } from '../src/js/contas.js';
+import { exportar, importar, abrirTexto, dinheiro } from '../src/js/csv.js';
+const limpar = l => { registos.clear(); for (const r of l) registos.set(r.id, { u: 5, por: 'x', ...r }); };
+const luz = { id: 'conta:luz', t: 'conta', nome: 'Luz', valor: 50, inicio: '2026-10-31', cada: 1, variavel: 1 };
+const seguro = { id: 'conta:seg', t: 'conta', nome: 'Seguro', valor: 120, inicio: '2026-11-15', cada: 3 };
+const oficina = { id: 'conta:of', t: 'conta', nome: 'Oficina', valor: 80, inicio: '2026-12-22', cada: 0 };
+
+test('vencimentos: meses curtos, trimestres e despesa única', () => {
+  assert.equal(vencimento(luz, '2027-02'), '2027-02-28'); assert.equal(vencimento(luz, '2026-09'), null);
+  assert.deepEqual(['2026-11', '2026-12', '2027-02'].map(m => vencimento(seguro, m)), ['2026-11-15', null, '2027-02-15']);
+  assert.equal(vencimento(oficina, '2026-12'), '2026-12-22'); assert.equal(vencimento(oficina, '2027-01'), null);
+});
+test('atrasos, resumo e valor sugerido', () => {
+  limpar([luz, seguro, oficina, { id: idPag(luz, '2026-10'), t: 'pag', conta: luz.id, nome: 'Luz', venc: '2026-10-31', valor: 61.2, pago: '2026-10-30' }]);
+  assert.equal(sugestao(luz), 61.2);
+  assert.deepEqual(emAtraso('2026-12-22').map(l => l.nome + l.venc), ['Seguro2026-11-15', 'Luz2026-11-30']);
+  const r = resumoContas('2026-12'); assert.equal(r.porPagar, 141.2); assert.equal(r.pago, 0);
+  registos.set(luz.id, { ...luz, u: 9, por: 'x', x: 1 });
+  assert.equal(resumoContas('2026-10').pagas.length, 1, 'o histórico fica depois de apagar a conta');
+});
+test('conta apagada e só um pagamento por mês', () => {
+  limpar([luz]); assert.equal(idPag(luz, '2026-12'), 'pag:conta:luz:2026-12'); assert.equal(idPag(oficina, '2026-12'), 'pag:conta:of:unica');
+});
+test('avisos: 3 dias antes e no dia; nada para débito direto ou já pagas', () => {
+  limpar([oficina, { ...seguro, inicio: '2026-12-28' }, { ...luz, inicio: '2026-12-28', auto: 1 }]);
+  const l = avisos(3, new Date(2026, 11, 22, 8));
+  assert.deepEqual(l.map(a => [a.quando.getDate(), a.titulo]).slice(0, 3), [[22, 'Oficina: paga até hoje'], [25, 'Seguro: faltam 3 dias para pagar'], [28, 'Seguro: paga até hoje']]);
+  assert.ok(!l.some(a => a.titulo.includes('Luz')));
+  assert.equal(avisos(3, new Date(2026, 11, 22, 10)).filter(a => a.titulo.includes('Oficina')).length, 0);
+  assert.equal(avisos(0, new Date(2026, 11, 22, 8)).filter(a => a.titulo.includes('Oficina')).length, 1);
+});
+test('CSV: ida e volta sem perdas nem duplicados', () => {
+  const dados = [luz, seguro, { id: 'gasto:1', t: 'gasto', data: '2026-12-01', total: 24.6, loja: 'pingodoce', nota: 'pão; "leite"\nlinha', quem: 'ap' }, { id: 'gasto:2', t: 'gasto', data: '2026-12-02', total: -3, loja: '', nota: '=1+1' }, { id: 'pessoa:ap', t: 'pessoa', nome: 'Ana' }, { id: 'orc:2026-12', t: 'orc', mes: '2026-12', valor: 400 }, { id: idPag(luz, '2026-10'), t: 'pag', conta: luz.id, nome: 'Luz', venc: '2026-10-31', valor: 61.2, pago: '2026-10-30' }];
+  limpar(dados); const s = exportar();
+  assert.ok(s.includes('24,60') && s.includes("'=1+1") && s.includes('Ana'));
+  assert.deepEqual([importar(s).novos.length, importar(s).iguais], [0, 6]);
+  registos.clear(); const { novos, erradas } = importar(s); assert.deepEqual([novos.length, erradas], [6, 0]);
+  const g = novos.find(r => r.id === 'gasto:1'); assert.deepEqual([g.total, g.loja, g.nota, g.quemNome], [24.6, 'pingodoce', 'pão; "leite"\nlinha', 'Ana']);
+  assert.equal(novos.find(r => r.id === 'gasto:2').nota, '=1+1');
+  const c = novos.find(r => r.id === luz.id); assert.deepEqual([c.cada, c.variavel, c.valor, c.inicio], [1, 1, 50, '2026-10-31']);
+  assert.equal(novos.find(r => r.t === 'pag').conta, luz.id);
+});
+test('CSV gravado pelo Excel ou escrito à mão', () => {
+  registos.clear();
+  const s = abrirTexto(Uint8Array.from('Tipo;Data;Nome;Valor;Loja\r\nCompra;05/12/2026;;1.234,5;Intermarch\xe9\r\nCompra;05/12/2026;;1.234,5;Intermarch\xe9\r\nConta;31/02/2026;X;1;\r\n', c => c.charCodeAt(0)));
+  const r = importar(s); assert.equal(r.novos.length, 2); assert.equal(r.erradas, 1);
+  assert.deepEqual([r.novos[0].data, r.novos[0].total, r.novos[0].loja], ['2026-12-05', 1234.5, 'intermarche']); assert.notEqual(r.novos[0].id, r.novos[1].id);
+  assert.throws(() => importar('a,b\n1,2')); assert.equal(dinheiro('12.50'), 12.5); assert.equal(dinheiro('abc'), null);
+});

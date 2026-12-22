@@ -18,7 +18,7 @@ export const ler = k => op('readonly', s => s.get(k));
 export const gravar = (k, v) => op('readwrite', s => s.put(v, k));
 
 export const registos = new Map();
-export const local = { aparelho: '', nome: '', lojas: null, raio: 10, posicao: null, perto: null, casa: null, ultimo: 0, soWifi: true, sinc: null };
+export const local = { aparelho: '', nome: '', lojas: null, raio: 10, posicao: null, perto: null, casa: null, ultimo: 0, avisoDias: 3, soWifi: true, sinc: null };
 
 export async function iniciar() {
   db = await abrir();
@@ -44,6 +44,22 @@ export async function guardar(dados) {
   await Promise.all([guardarRegistos(), guardarLocal()]);
   avisar([r], true);
   return r;
+}
+// Vários de uma vez (importação), com uma só gravação.
+export async function guardarVarios(lista) {
+  local.ultimo = Math.max(Date.now(), local.ultimo);
+  const l = lista.map(d => ({ ...registos.get(d.id), ...d, u: ++local.ultimo, por: local.aparelho }));
+  for (const r of l) registos.set(r.id, r);
+  await Promise.all([guardarRegistos(), guardarLocal()]);
+  avisar(l, true);
+}
+// Registos criados pela app: qualquer alteração feita por uma pessoa ganha-lhes.
+export async function acrescentar(lista) {
+  const l = lista.filter(d => !registos.has(d.id)).map(d => ({ ...d, u: 1, por: local.aparelho }));
+  if (!l.length) return;
+  for (const r of l) registos.set(r.id, r);
+  await guardarRegistos();
+  avisar(l, true);
 }
 export const apagar = id => { const r = registos.get(id); return guardar({ id, t: r.t, x: 1 }); };
 export const maisRecente = (a, b) => !b || a.u > b.u || (a.u === b.u && a.por > b.por);
