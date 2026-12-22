@@ -3,6 +3,7 @@ import { chromium } from 'playwright';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
 const T = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
 http.createServer((q, r) => { const u = q.url.split('?')[0]; fs.readFile(path.join('www', u === '/' ? 'index.html' : u), (e, b) => { if (e) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': T[u === '/' ? 'html' : u.split('.').pop()] || 'application/octet-stream' }); r.end(b); }); }).listen(8097);
+process.on('unhandledRejection', e => { console.log('0.0s ERRO', e.message.slice(0, 300)); process.exit(1); });
 const b = await chromium.launch(), t0 = Date.now(), log = (...x) => console.log(((Date.now() - t0) / 1000).toFixed(1) + 's', ...x);
 async function tel(n) {
   const c = await b.newContext({ locale: 'pt-PT' }), p = await c.newPage();
