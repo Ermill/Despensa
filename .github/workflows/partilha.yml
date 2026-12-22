@@ -1,0 +1,17 @@
+name: Testar a partilha
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  partilha:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: npm ci && npm run build && npm i --no-save playwright && npx playwright install --with-deps chromium
+      - run: node tests/partilha-real.mjs

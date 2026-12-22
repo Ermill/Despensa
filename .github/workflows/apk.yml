@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     # Mudar só textos não cria uma versão nova da app.
-    paths-ignore: ['**.md', 'LICENSE', 'scripts/**', '.github/workflows/lojas.yml']
+    paths-ignore: ['**.md', 'LICENSE', 'scripts/**', '.github/workflows/lojas.yml', '.github/workflows/partilha.yml', 'tests/**']
   workflow_dispatch:
 
 permissions:
