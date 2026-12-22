@@ -13,5 +13,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: { node-version: 24 }
+      - name: Resposta do serviço
+        run: |
+          T=dsp$(openssl rand -hex 20); B=$(openssl rand -base64 600 | tr -d '\n')
+          for q in "?firebase=no" ""; do for o in "https://localhost" ""; do
+            echo "== POST [$q] origem [$o]"; curl -s -i -X POST ${o:+-H "Origin: $o"} --data-raw "$B" "https://ntfy.sh/$T$q" | tr -d '\r' | grep -viE "^(date|server|strict|alt-svc)" | cut -c1-220
+          done; done
+          echo "== PUT text/plain"; curl -s -i -X PUT -H "Origin: https://localhost" -H "Content-Type: text/plain;charset=UTF-8" --data-raw "$B" "https://ntfy.sh/$T" | tr -d '\r' | cut -c1-220
       - run: npm ci && VERSAO=1.0.99999 npm run build && npm i --no-save playwright && npx playwright install --with-deps chromium
       - run: node tests/partilha-real.mjs
