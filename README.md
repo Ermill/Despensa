@@ -8,14 +8,6 @@ App Android para a casa: lista de compras, orçamento mensal, contas para pagar 
 2. O Android pergunta se confias no browser para instalar apps. Autoriza e carrega em **Instalar**.
 3. As versões novas instalam-se por cima, sem perder dados. A app avisa quando há uma.
 
-## Publicar pela primeira vez
-
-1. **Cria um repositório** público e vazio em github.com/new.
-2. **Guarda a chave de assinatura.** No repositório: *Settings → Secrets and variables → Actions → New repository secret*. Nome: `CHAVE_ASSINATURA`. Valor: todo o texto do ficheiro `CHAVE_ASSINATURA.txt`.
-3. **Envia os ficheiros.** Em *Add file → Upload files*, arrasta todo o conteúdo desta pasta, incluindo `.github`, e carrega em *Commit changes*.
-4. No separador **Actions**, espera que «Criar a app» fique verde. O APK aparece em **Releases**.
-
-> **Nunca ponhas `CHAVE_ASSINATURA.txt` no repositório** e guarda uma cópia num sítio seguro. Sem esta chave não é possível atualizar a app já instalada: seria preciso desinstalá-la e perdiam-se os dados desse telemóvel.
 
 ## Onde ficam os dados
 
