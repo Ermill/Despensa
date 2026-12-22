@@ -66,5 +66,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$VERSAO" despensa.apk --title "Despensa $VERSAO" --latest \
-            --notes "Para instalar, abre esta página no telemóvel Android e carrega em **despensa.apk**."
+          { cat NOVIDADES.txt; printf '\n---\nPara instalar, abre esta página no telemóvel Android e carrega em **despensa.apk**.\n'; } > notas.md
+          gh release create "v$VERSAO" despensa.apk --title "Despensa $VERSAO" --latest --notes-file notas.md

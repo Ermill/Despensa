@@ -163,7 +163,7 @@ const ecras = {
         ${semAvisos ? '<p class="peq passou-txt" style="margin-top:8px">O Android está a bloquear os avisos desta app. Autoriza-os nas definições do telemóvel.</p>' : ''}
         <div style="height:10px"></div><label style="display:flex;gap:12px;align-items:center;min-height:44px"><input type="checkbox" id="wifi" ${local.soWifi ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--verde)"><span>Ler promoções sozinho só com Wi‑Fi</span></label></div>
       <p class="suave peq" style="margin-top:14px">Versão ${__VERSAO__}. Não é uma app oficial de nenhum supermercado.</p>
-      ${nova ? `<button class="bt forte cheio" style="margin-top:10px" data-a="abrir" data-id="${esc(nova.url)}">Descarregar a versão ${esc(nova.v)}</button>` : ''}`;
+      ${nova ? `<button class="bt forte cheio" style="margin-top:10px" data-a="atualizar-app">Atualizar para a versão ${esc(nova.v)}</button>` : __REPO__ ? '<button class="liga" data-a="procurar-versao">Procurar atualizações</button>' : ''}`;
   }
 };
 const nomeDe = r => (r.quem && registos.get('pessoa:' + r.quem)?.nome) || r.quemNome || '';
@@ -427,6 +427,9 @@ const acoes = {
   'foto-fatura': () => escolherFoto('fatura', '#galeria'),
   anular: async id => { await apagar(id); fechar(); avisar('Pagamento anulado.'); },
   'apagar-conta': id => abrirFolha('Apagar esta conta?', `<p>Deixa de aparecer nos próximos meses. Os pagamentos já registados ficam no histórico.</p><div class="pilha"><button class="bt perigo" data-a="apagar" data-id="${esc(id)}">Apagar conta</button><button class="bt" data-a="fechar">Cancelar</button></div>`),
+  'atualizar-app': () => { if (!nova) return; window.open(nova.url, '_blank', 'noopener'); fechar(); avisar('A descarregar no browser…'); },
+  adiar: async () => { local.adiei = { v: nova?.v, quando: Date.now() }; await guardarLocal(); fechar(); },
+  'procurar-versao': () => { avisar('A procurar…'); verVersao(true).catch(() => avisar('Não consegui verificar. Confirma a ligação à internet.')); },
   exportar: () => exportarCSV().catch(e => { console.error(e); avisar('Não consegui criar o ficheiro.'); }),
   importar: () => { $('#ficheiro').value = ''; $('#ficheiro').click(); },
   'importar-ja': async () => { const l = porImportar; porImportar = []; await guardarVarios(l); fechar(); avisar(l.length === 1 ? '1 registo junto.' : l.length + ' registos juntos.'); },
@@ -508,11 +511,29 @@ document.addEventListener('change', async e => {
   if (id === 'wifi') { local.soWifi = checked; await guardarLocal(); }
 });
 
-async function verVersao() {
+// Procura uma versão nova ao abrir ou voltar à app (no máximo de 6 em 6 horas) ou quando se pede.
+async function verVersao(pedido) {
   if (!__REPO__) return;
-  const r = await (await fetch(`https://api.github.com/repos/${__REPO__}/releases/latest`)).json();
-  const n = v => +String(v).split('.').pop();
-  if (n(r.tag_name) > n(__VERSAO__)) { nova = { v: r.tag_name.replace(/^v/, ''), url: r.html_url }; avisar('Há uma versão nova da app. Vê em Casa.'); if (aba === 'casa') desenhar(); }
+  if (!pedido && Date.now() - (local.viVersao || 0) < 216e5) return;
+  const resp = await fetch(`https://api.github.com/repos/${__REPO__}/releases/latest`, { cache: 'no-store' });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const l = await resp.json(), n = v => +String(v).split('.').pop();
+  local.viVersao = Date.now(); await guardarLocal();
+  // Só aceita um APK deste mesmo projeto.
+  const apk = (l.assets || []).map(a => a.browser_download_url).find(u => u?.startsWith(`https://github.com/${__REPO__}/releases/download/`) && u.endsWith('.apk'));
+  if (!apk || !(n(l.tag_name) > n(__VERSAO__))) { nova = null; if (pedido) avisar('Já tens a versão mais recente.'); return; }
+  nova = { v: l.tag_name.replace(/^v/, ''), url: apk, notas: String(l.body || '').split('\n---')[0].trim() };
+  if (aba === 'casa') desenhar();
+  proporVersao(pedido);
+}
+function proporVersao(pedido) {
+  // Não interrompe quem está a meio de alguma coisa, nem insiste no mesmo dia.
+  if (!nova || (!pedido && (folha.open || $('.juntar input[name=nome]')?.value || (local.adiei?.v === nova.v && Date.now() - local.adiei.quando < 864e5)))) return;
+  const notas = nova.notas.split('\n').map(x => x.replace(/^[-*]\s*/, '').trim()).filter(Boolean).slice(0, 8);
+  abrirFolha('Há uma versão nova', `<p>Tens a ${__VERSAO__} e já saiu a <strong>${esc(nova.v)}</strong>. Os teus dados mantêm-se.</p>
+    ${notas.length ? `<ul class="notas">${notas.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    <p class="suave peq" style="margin-top:10px">Quando a descarga acabar, abre o ficheiro e carrega em Atualizar ou Instalar.</p>
+    <div class="pilha"><button class="bt forte" data-a="atualizar-app">Atualizar agora</button><button class="bt" data-a="adiar">Mais tarde</button></div>`);
 }
 
 await iniciar();
@@ -524,6 +545,6 @@ desenhar();
 remarcar();
 ligar().catch(console.error);
 atualizarPromos().catch(console.error);
-verVersao().catch(() => {});
-document.addEventListener('visibilitychange', () => { if (document.hidden) desligar(); else { fecharAutomaticas().catch(console.error); desenhar(); remarcar(); ligar().catch(console.error); atualizarPromos().catch(console.error); } });
+verVersao().catch(() => {}); // ao arrancar
+document.addEventListener('visibilitychange', () => { if (document.hidden) desligar(); else { fecharAutomaticas().catch(console.error); desenhar(); remarcar(); ligar().catch(console.error); atualizarPromos().catch(console.error); verVersao().catch(() => {}); } });
 addEventListener('online', () => ligar().catch(console.error));

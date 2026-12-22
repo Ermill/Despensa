@@ -1,0 +1,2 @@
+- A app avisa quando há uma versão nova e pergunta se queres atualizar.
+- Em Casa, podes procurar atualizações quando quiseres.
