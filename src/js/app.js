@@ -6,7 +6,7 @@ import qrcode from 'qrcode-generator';
 import { iniciar, local, guardarLocal, registos, todos, guardar, guardarVarios, apagar, aoMudar, resumo, orcamento, ePessoal, comDono, mudarDono, aleatorio, ler, gravar } from './estado.js';
 import { LOJAS, recolher, emVigor, futura, diaLocal, num } from './promos.js';
 import { melhores, palavras } from './procura.js';
-import { ligar, desligar, novoCodigo, codigoValido, ouvirEstado } from './sinc.js';
+import { ligar, desligar, novoCodigo, codigoValido, ouvirEstado, enviarCom } from './sinc.js';
 import { lerTalao, lerCodigos, NIFS } from './talao.js';
 import { REPETE, resumoContas, emAtraso, idPag, fecharAutomaticas, avisos } from './contas.js';
 import { exportar, importar, abrirTexto, dinheiro } from './csv.js';
@@ -145,7 +145,8 @@ const ecras = {
       <div class="papel"><label class="rot" for="meu-nome" style="margin-top:0">O teu nome</label><input class="campo" id="meu-nome" maxlength="30" value="${esc(local.nome)}" placeholder="Aparece nas compras que registas"></div>
       <h2>Partilhar com outra pessoa</h2>
       <div class="papel">${local.casa ? `<p>${pessoas.length > 1 ? 'Nesta casa: ' + pessoas.map(p => esc(p.nome)).join(', ') + '.' : 'À espera do outro telemóvel.'}</p>
-        <div class="pilha"><button class="bt" data-a="mostrar-codigo">Mostrar o código da casa</button><button class="bt perigo" data-a="sair">Deixar de partilhar</button></div>`
+        ${estadoPartilha()}
+        <div class="pilha"><button class="bt forte" data-a="acertar">Acertar agora</button><button class="bt" data-a="mostrar-codigo">Mostrar o código da casa</button><button class="bt perigo" data-a="sair">Deixar de partilhar</button></div>`
         : `<p>A lista, as compras e o orçamento passam a ser os mesmos nos dois telemóveis.</p>
         <p class="suave peq" style="margin-top:8px">As alterações viajam cifradas por um serviço público de recados (ntfy.sh), que as apaga ao fim de 12 horas. Só os vossos telemóveis têm a chave.</p>
         <div class="pilha"><button class="bt forte" data-a="criar-casa">Criar o código da casa</button><button class="bt" data-a="entrar">Já tenho um código</button></div>`}</div>
@@ -166,6 +167,12 @@ const ecras = {
       ${nova ? `<button class="bt forte cheio" style="margin-top:10px" data-a="atualizar-app">Atualizar para a versão ${esc(nova.v)}</button>` : __REPO__ ? '<button class="liga" data-a="procurar-versao">Procurar atualizações</button>' : ''}`;
   }
 };
+const horas = t => new Date(t).toLocaleString('pt-PT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+function estadoPartilha() {
+  const s = local.sinc || {};
+  if (s.erro) return `<p class="passou-txt" style="margin-top:8px">Não consegui enviar as alterações (${esc(s.erro)}). A app volta a tentar sozinha.</p>`;
+  return `<p class="suave peq" style="margin-top:8px">${s.quando ? 'Último envio: ' + horas(s.quando) + '. ' : ''}${s.recebi ? 'Última receção: ' + horas(s.recebi) + '.' : 'Ainda não chegou nada do outro telemóvel. Abre a app nos dois ao mesmo tempo.'}</p>`;
+}
 const nomeDe = r => (r.quem && registos.get('pessoa:' + r.quem)?.nome) || r.quemNome || '';
 const quanto = l => l.valor == null ? '<span class="suave peq">Sem valor</span>' : `<span class="v">${!l.pag && l.conta?.variavel ? '≈ ' : ''}${euro(l.valor)}</span>`;
 function linhaConta(l) {
@@ -435,6 +442,7 @@ const acoes = {
   'importar-ja': async () => { const l = porImportar; porImportar = []; await guardarVarios(l); fechar(); avisar(l.length === 1 ? '1 registo junto.' : l.length + ' registos juntos.'); },
   async 'criar-casa'() { local.casa = novoCodigo(); local.sinc = null; await guardarLocal(); if (local.nome) await guardar({ id: 'pessoa:' + local.aparelho, t: 'pessoa', nome: local.nome }); desenhar(); folhaCodigo(); ligar(); },
   'mostrar-codigo': folhaCodigo,
+  async acertar() { avisar('A acertar com o outro telemóvel…'); await ligar(); desenhar(); avisar(local.sinc?.erro ? 'Não consegui. Vê a razão aqui em Casa.' : 'Enviado. O outro telemóvel recebe quando tiver a app aberta.'); },
   entrar: () => abrirFolha('Entrar numa casa', `<div class="pilha"><button class="bt forte" data-a="foto-casa">Fotografar o código</button></div><form data-f="codigo"><label class="rot" for="c">Ou cola o código</label><input class="campo" id="c" name="c" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="pilha"><button class="bt">Entrar</button></div></form>
     <p class="suave peq" style="margin-top:12px">O que já tens neste telemóvel junta-se ao que está na casa.</p>`),
   'foto-casa': () => escolherFoto('casa', '#camara'),
@@ -536,10 +544,11 @@ function proporVersao(pedido) {
     <div class="pilha"><button class="bt forte" data-a="atualizar-app">Atualizar agora</button><button class="bt" data-a="adiar">Mais tarde</button></div>`);
 }
 
+if (Capacitor.isNativePlatform()) enviarCom((url, corpo) => http(url, { method: 'POST', body: corpo, headers: { 'Content-Type': 'text/plain', 'User-Agent': `Despensa/${__VERSAO__}${__REPO__ ? ` (+https://github.com/${__REPO__})` : ''}` } }));
 await iniciar();
 promos = (await ler('promos')) || {};
 aoMudar(() => { fecharAutomaticas().catch(console.error); desenhar(); remarcar(); });
-ouvirEstado(s => { if (sinc !== s) { sinc = s; desenhar(); } });
+ouvirEstado(s => { if (sinc !== s || aba === 'casa') { sinc = s; desenhar(); } });
 await fecharAutomaticas();
 desenhar();
 remarcar();

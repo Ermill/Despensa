@@ -1,4 +1,4 @@
-name: Testar a partilha
+name: Testar no Android
 
 on: workflow_dispatch
 
@@ -6,19 +6,30 @@ permissions:
   contents: read
 
 jobs:
-  partilha:
+  android:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
+    env:
+      VERSAO: 1.0.99999
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: { node-version: 24 }
-      - name: Resposta do serviço
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: npm ci && npm run build && npx cap sync android && npm i --no-save playwright && npx playwright install --with-deps chromium
+      - run: cd android && (bash gradlew assembleDebug --no-daemon || (sleep 60 && bash gradlew assembleDebug --no-daemon))
+      - name: Ligar a aceleração do emulador
         run: |
-          T=dsp$(openssl rand -hex 20); B=$(openssl rand -base64 600 | tr -d '\n')
-          for q in "?firebase=no" ""; do for o in "https://localhost" ""; do
-            echo "== POST [$q] origem [$o]"; curl -s -i -X POST ${o:+-H "Origin: $o"} --data-raw "$B" "https://ntfy.sh/$T$q" | tr -d '\r' | grep -viE "^(date|server|strict|alt-svc)" | cut -c1-220
-          done; done
-          echo "== PUT text/plain"; curl -s -i -X PUT -H "Origin: https://localhost" -H "Content-Type: text/plain;charset=UTF-8" --data-raw "$B" "https://ntfy.sh/$T" | tr -d '\r' | cut -c1-220
-      - run: npm ci && VERSAO=1.0.99999 npm run build && npm i --no-save playwright && npx playwright install --with-deps chromium
-      - run: node tests/partilha-real.mjs
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: adb install -r android/app/build/outputs/apk/debug/app-debug.apk && node tests/partilha-real.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ecra, path: ecra.png, if-no-files-found: ignore }

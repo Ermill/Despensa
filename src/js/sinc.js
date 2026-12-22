@@ -12,6 +12,12 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 
 let chave, topico, fonte, fila = new Map(), relogio, aoEstado = () => {};
 export const ouvirEstado = f => { aoEstado = f; };
+// O ntfy.sh não aceita envios de páginas web, só de apps e programas. A app envia pela parte nativa do Android.
+let publicar = async (url, corpo) => {
+  const r = await fetch(url, { method: 'POST', body: corpo });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+};
+export const enviarCom = f => { publicar = f; };
 
 export const novoCodigo = () => 'DESPENSA1.' + b64(crypto.getRandomValues(new Uint8Array(24))).replace(/\+/g, '-').replace(/\//g, '_');
 export const codigoValido = c => /^DESPENSA1\.[A-Za-z0-9_-]{32}$/.test(c);
@@ -50,17 +56,17 @@ async function enviar(obj) {
     await enviar({ ...obj, r: obj.r.slice(0, m) });
     return enviar({ ...obj, r: obj.r.slice(m) });
   }
-  const r = await fetch(SERVICO + topico + '?firebase=no', { method: 'POST', body: b64(u8) });
-  if (!r.ok) throw new Error('envio ' + r.status);
+  await publicar(SERVICO + topico + '?firebase=no', b64(u8));
 }
 async function despachar() {
   clearTimeout(relogio);
   if (!chave || !fila.size) return;
   const lote = [...fila.values()]; fila = new Map();
   try { await enviar({ r: lote }); feito(); }
-  catch { for (const r of lote) if (!fila.has(r.id)) fila.set(r.id, r); aoEstado('erro'); relogio = setTimeout(despachar, 30000); }
+  catch (e) { for (const r of lote) if (!fila.has(r.id)) fila.set(r.id, r); falhou(e); relogio = setTimeout(() => emFila(despachar), 30000); }
 }
-const feito = () => { local.sinc = { ...local.sinc, quando: Date.now() }; guardarLocal(); aoEstado('ok'); };
+const feito = () => { local.sinc = { ...local.sinc, quando: Date.now(), erro: null }; guardarLocal(); aoEstado('ok'); };
+const falhou = e => { console.error('partilha', e); local.sinc = { ...local.sinc, erro: String(e?.message || e).slice(0, 80) }; guardarLocal(); aoEstado('erro'); };
 
 async function abrirRecado(m) {
   try {
@@ -89,24 +95,29 @@ async function tratar(mensagens) {
   }
   const ultima = mensagens.at(-1)?.id;
   if (ultima) { local.sinc = { ...local.sinc, id: ultima, quando: Date.now() }; await guardarLocal(); }
-  if (abertas.length) aoEstado('ok');
+  if (abertas.length) { tratar.recebi = local.sinc.recebi = Date.now(); await guardarLocal(); aoEstado('ok'); }
 }
 let vez = Promise.resolve();
-const emFila = f => (vez = vez.then(f).catch(() => aoEstado('erro')));
+const emFila = f => (vez = vez.then(f).catch(falhou));
 
 export async function ligar() {
   desligar();
   if (!local.casa) return aoEstado('fora');
   ({ chave, topico } = await derivar(local.casa));
   aoEstado('a ligar');
+  let certo = false;
   await emFila(async () => {
     const r = await fetch(`${SERVICO}${topico}/json?poll=1&since=${local.sinc?.id || 'all'}`);
     if (!r.ok) throw new Error('leitura ' + r.status);
     const linhas = (await r.text()).split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(m => m.event === 'message');
     if (linhas.length) await tratar(linhas);
     await enviar({ g: impressao(registos) });
-    feito();
+    feito(); certo = true;
   });
+  if (!chave) return;
+  // Se o primeiro acerto falhar, volta a tentar enquanto a app estiver aberta.
+  clearTimeout(repetir);
+  if (!certo) repetir = setTimeout(() => ligar().catch(console.error), 45000);
   fonte = new EventSource(`${SERVICO}${topico}/sse?since=${local.sinc?.id || '10s'}`);
   fonte.onmessage = e => { const m = JSON.parse(e.data); if (m.event === 'message') emFila(() => tratar([m])); };
   // As quebras curtas resolvem-se sozinhas; só avisa se durar.
@@ -114,8 +125,8 @@ export async function ligar() {
   fonte.onopen = () => { clearTimeout(queda); queda = null; aoEstado('ok'); };
   emFila(despachar);
 }
-let queda = null;
-export function desligar() { clearTimeout(queda); queda = null; fonte?.close(); fonte = null; chave = null; }
+let queda = null, repetir;
+export function desligar() { clearTimeout(repetir); clearTimeout(queda); queda = null; fonte?.close(); fonte = null; chave = null; }
 
 aoMudar((mudados, meus) => {
   if (!meus || !local.casa) return;

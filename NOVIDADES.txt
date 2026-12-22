@@ -1,2 +1,2 @@
-- A app avisa quando há uma versão nova e pergunta se queres atualizar.
-- Em Casa, podes procurar atualizações quando quiseres.
+- Corrigida a partilha entre telemóveis: as alterações não estavam a ser enviadas.
+- Em Casa, vês quando foi o último envio e a última receção, e podes carregar em Acertar agora.
